@@ -6,7 +6,7 @@
 
 **中文** | [English](README.en.md)
 
-**项目演示**　[在语雀查看](https://www.yuque.com/lengjing-7k1h6/iadugr/coq4r9zpocyuwgyr)
+**项目演示**　[查看](https://www.yuque.com/lengjing-7k1h6/iadugr/coq4r9zpocyuwgyr)
 
 **基于 Go 与 Nuxt 4 的 feed流 内容社区，集成实时私聊与创作者助力。**
 
