@@ -6,6 +6,8 @@
 
 [中文](README.md) | **English**
 
+**Project Demo** · [View on Yuque](https://www.yuque.com/lengjing-7k1h6/iadugr/coq4r9zpocyuwgyr)
+
 **A feed-based content community built with Go and Nuxt 4, with real-time private messaging and paid creator support.**
 
 seekF combines private messaging, multi-model AI conversations, private knowledge bases, image and video posts, paid creator benefits, revenue sharing, automatic withdrawals, and an admin console.
