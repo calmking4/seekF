@@ -285,7 +285,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(seekf_http_request_duration_seconds_bucket{job=~\"$job\",instance=~\"$instance\",route!~\"/user/(aichat/sendMessage|ws/login)\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(seekf_http_request_duration_seconds_bucket{job=~\"$job\",instance=~\"$instance\",route!~\"/user/(aichat/stream|ws/login)\"}[$__rate_interval])))",
           "legendFormat": "{{instance}}",
           "range": true,
           "instant": false
@@ -593,7 +593,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(seekf_http_request_duration_seconds_bucket{job=~\"$job\",instance=~\"$instance\",route=\"/user/aichat/sendMessage\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(seekf_http_request_duration_seconds_bucket{job=~\"$job\",instance=~\"$instance\",route=\"/user/aichat/stream\"}[$__rate_interval])))",
           "legendFormat": "{{instance}}",
           "range": true,
           "instant": false
