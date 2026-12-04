@@ -48,8 +48,13 @@ func SetupRouter(
 	)
 	r := gin.New()
 
-	// 指标包围Recovery，确保异常恢复后的500响应也被记录。
-	r.Use(gin.Logger(), middlewares.HTTPMetricsMiddleware(httpMetrics), gin.Recovery())
+	// 按请求处理顺序注册全局中间件。
+	r.Use(
+		middlewares.HTTPTracingMiddleware(),
+		gin.Logger(),
+		middlewares.HTTPMetricsMiddleware(httpMetrics),
+		gin.Recovery(),
+	)
 	r.GET("/metrics", gin.WrapH(metrics.Handler()))
 
 	// 访问路径http://localhost:8080/debug/pprof/

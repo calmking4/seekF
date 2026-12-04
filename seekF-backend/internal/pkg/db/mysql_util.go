@@ -2,13 +2,15 @@ package db
 
 import (
 	"fmt"
+	"time"
+
 	"seekF-backend/internal/configs"
 	"seekF-backend/internal/pkg/zlog"
-	"time"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"gorm.io/plugin/opentelemetry/tracing"
 )
 
 var GormDB *gorm.DB
@@ -60,6 +62,11 @@ func InitMySQL() error {
 			}
 		}
 		return fmt.Errorf("初始化MySQL失败: %w", err)
+	}
+
+	// 注册数据库操作追踪，导出的查询文本保留SQL参数占位符。
+	if err := database.Use(tracing.NewPlugin(tracing.WithoutQueryVariables(), tracing.WithoutMetrics())); err != nil {
+		zlog.Warn("注册MySQL链路追踪失败: " + err.Error())
 	}
 	GormDB = database
 	zlog.Info("MySQL初始化完成")

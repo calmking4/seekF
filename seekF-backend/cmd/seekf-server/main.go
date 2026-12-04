@@ -11,6 +11,7 @@ import (
 	"seekF-backend/internal/pkg/ai/rag"
 	"seekF-backend/internal/pkg/db"
 	"seekF-backend/internal/pkg/kafka"
+	"seekF-backend/internal/pkg/observability"
 	redispkg "seekF-backend/internal/pkg/redis"
 	"seekF-backend/internal/pkg/websocket"
 	"seekF-backend/internal/pkg/zlog"
@@ -29,6 +30,12 @@ func main() {
 		log.Fatal(err)
 	}
 	ctx := context.Background()
+	// 初始化链路追踪，供HTTP和数据库插桩使用。
+	if err := observability.InitTracing(ctx, configs.GetConfig().TracingConfig); err != nil {
+		zlog.Fatal("初始化OpenTelemetry链路追踪失败: " + err.Error())
+	}
+	defer observability.ShutdownTracing()
+
 	// 初始化MySQL
 	if err := db.InitMySQL(); err != nil {
 		zlog.Fatal(err.Error())
@@ -60,7 +67,7 @@ func main() {
 	}
 	defer mcp.CloseMCPClient()
 
-	// 收到退出信号时关闭MCP子进程
+	// 收到退出信号时关闭MCP子进程并刷新链路数据。
 	shutdownCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
@@ -68,6 +75,7 @@ func main() {
 		if err := mcp.CloseMCPClient(); err != nil {
 			zlog.Warn(err.Error())
 		}
+		observability.ShutdownTracing()
 		os.Exit(0)
 	}()
 

@@ -69,6 +69,13 @@ logDir = "./logs"       # 日志目录
 maxAge = 30             # 保留旧日志的最大天数
 rotationTime = 24       # 轮转间隔（小时）
 
+[tracingConfig]
+# 后端容器通过Docker网络连接Collector。
+endpoint = "http://otel-collector:4317"
+serviceName = "seekf-backend"
+# 联调时全量采样，生产按流量调整（0到1）。
+sampleRatio = 1.0
+
 [kafkaConfig]
 discoverFeedTopic = "discover_feed_events"
 discoverTopic = "discover_post_events"

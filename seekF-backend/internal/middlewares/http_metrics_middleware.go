@@ -8,7 +8,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const upgradedKey = "seekf_observability_websocket_upgraded"
+// webSocketResponseWriter 将已成功劫持的WebSocket握手状态提供给观测中间件。
+type webSocketResponseWriter struct {
+	gin.ResponseWriter
+}
+
+// Status 返回Gorilla已经在线路上写入的协议切换状态。
+func (w webSocketResponseWriter) Status() int {
+	return http.StatusSwitchingProtocols
+}
 
 // HTTPMetricsRecorder 定义请求统计接口，避免中间件依赖具体业务指标包。
 type HTTPMetricsRecorder interface {
@@ -18,8 +26,7 @@ type HTTPMetricsRecorder interface {
 // HTTPMetricsMiddleware 记录最终响应状态和完整耗时，应安装在Recovery与认证中间件之前。
 func HTTPMetricsMiddleware(recorder HTTPMetricsRecorder) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		path := c.Request.URL.Path
-		if path == "/metrics" || path == "/debug/pprof" || strings.HasPrefix(path, "/debug/pprof/") {
+		if !shouldObserveHTTPRequest(c.Request) {
 			c.Next()
 			return
 		}
@@ -29,18 +36,20 @@ func HTTPMetricsMiddleware(recorder HTTPMetricsRecorder) gin.HandlerFunc {
 		if route == "" {
 			route = "unmatched"
 		}
-		status := c.Writer.Status()
-		// Gorilla直接向劫持的连接写入101，Gin的状态字段不会同步更新。
-		if c.GetBool(upgradedKey) {
-			status = http.StatusSwitchingProtocols
-		}
-		recorder.Record(normalizedMethod(c.Request.Method), route, status, time.Since(startedAt).Seconds())
+		recorder.Record(normalizedMethod(c.Request.Method), route, c.Writer.Status(), time.Since(startedAt).Seconds())
 	}
 }
 
-// MarkWebSocketUpgrade 在升级成功后标记真实握手状态，不包装或改写连接。
+// MarkWebSocketUpgrade 在升级成功后同步观测中间件读取的握手状态。
 func MarkWebSocketUpgrade(c *gin.Context) {
-	c.Set(upgradedKey, true)
+	// Gorilla直接向劫持的连接写入101，Gin的状态字段不会同步更新。
+	c.Writer = webSocketResponseWriter{ResponseWriter: c.Writer}
+}
+
+// shouldObserveHTTPRequest 排除指标采集和性能诊断端点。
+func shouldObserveHTTPRequest(req *http.Request) bool {
+	path := req.URL.Path
+	return path != "/metrics" && path != "/debug/pprof" && !strings.HasPrefix(path, "/debug/pprof/")
 }
 
 // normalizedMethod 收敛自定义HTTP方法，防止未知请求造成标签无限增长。

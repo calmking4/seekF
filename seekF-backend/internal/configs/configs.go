@@ -83,6 +83,13 @@ type LogConfig struct {
 	RotationTime int    `toml:"rotationTime"` // 轮转间隔（小时），默认 24
 }
 
+// TracingConfig 配置OTLP链路导出地址、服务名和采样比例。
+type TracingConfig struct {
+	Endpoint    string   `toml:"endpoint"`
+	ServiceName string   `toml:"serviceName"`
+	SampleRatio *float64 `toml:"sampleRatio"` // 入口采样比例，范围为0到1。
+}
+
 type KafkaConfig struct {
 	DiscoverFeedTopic string        `toml:"discoverFeedTopic"`
 	MessageMode       string        `toml:"messageMode"`
@@ -151,6 +158,7 @@ type Config struct {
 	EmailConfig             `toml:"emailConfig"`
 	OSSConfig               `toml:"ossConfig"`
 	LogConfig               `toml:"logConfig"`
+	TracingConfig           `toml:"tracingConfig"`
 	KafkaConfig             `toml:"kafkaConfig"`
 	StaticSrcConfig         `toml:"staticSrcConfig"`
 	JWTConfig               `toml:"jwtConfig"`
@@ -215,30 +223,30 @@ type GiteeOAuthConfig struct {
 
 var config *Config
 
-// loadEnvConfig 从环境变量加载敏感配置
+// loadEnvConfig 用环境变量加载密钥并覆盖部署配置。
 func loadEnvConfig(cfg *Config) {
 	cfg.SupportSettlementConfig.AccountEncryptionKey = strings.TrimSpace(os.Getenv("SUPPORT_ACCOUNT_ENCRYPTION_KEY"))
 	// 支付宝配置，密钥仅从环境变量读取。
-	if v, ok := os.LookupEnv("ALIPAY_ENVIRONMENT"); ok {
-		cfg.AlipayConfig.Environment = strings.TrimSpace(v)
+	if v := strings.TrimSpace(os.Getenv("ALIPAY_ENVIRONMENT")); v != "" {
+		cfg.AlipayConfig.Environment = v
 	}
-	if v, ok := os.LookupEnv("ALIPAY_APP_ID"); ok {
-		cfg.AlipayConfig.AppID = strings.TrimSpace(v)
+	if v := strings.TrimSpace(os.Getenv("ALIPAY_APP_ID")); v != "" {
+		cfg.AlipayConfig.AppID = v
 	}
-	if v, ok := os.LookupEnv("ALIPAY_SELLER_ID"); ok {
-		cfg.AlipayConfig.SellerID = strings.TrimSpace(v)
+	if v := strings.TrimSpace(os.Getenv("ALIPAY_SELLER_ID")); v != "" {
+		cfg.AlipayConfig.SellerID = v
 	}
-	if v, ok := os.LookupEnv("ALIPAY_PRIVATE_KEY"); ok {
-		cfg.AlipayConfig.PrivateKey = strings.TrimSpace(v)
+	if v := strings.TrimSpace(os.Getenv("ALIPAY_PRIVATE_KEY")); v != "" {
+		cfg.AlipayConfig.PrivateKey = v
 	}
-	if v, ok := os.LookupEnv("ALIPAY_PUBLIC_KEY"); ok {
-		cfg.AlipayConfig.AlipayPublicKey = strings.TrimSpace(v)
+	if v := strings.TrimSpace(os.Getenv("ALIPAY_PUBLIC_KEY")); v != "" {
+		cfg.AlipayConfig.AlipayPublicKey = v
 	}
-	if v, ok := os.LookupEnv("ALIPAY_RETURN_URL"); ok {
-		cfg.AlipayConfig.ReturnURL = strings.TrimSpace(v)
+	if v := strings.TrimSpace(os.Getenv("ALIPAY_RETURN_URL")); v != "" {
+		cfg.AlipayConfig.ReturnURL = v
 	}
-	if v, ok := os.LookupEnv("ALIPAY_NOTIFY_URL"); ok {
-		cfg.AlipayConfig.NotifyURL = strings.TrimSpace(v)
+	if v := strings.TrimSpace(os.Getenv("ALIPAY_NOTIFY_URL")); v != "" {
+		cfg.AlipayConfig.NotifyURL = v
 	}
 
 	// MySQL Password
@@ -332,10 +340,10 @@ func loadEnvConfig(cfg *Config) {
 	if v := os.Getenv("GLM_EMBEDDING_MODEL"); v != "" {
 		cfg.AIModelConfig.GlmEmbeddingModel = v
 	}
-	if v, ok := os.LookupEnv("QUERY_REWRITE_MODEL"); ok {
+	if v := os.Getenv("QUERY_REWRITE_MODEL"); v != "" {
 		cfg.AIModelConfig.QueryRewriteModel = v
 	}
-	if v, ok := os.LookupEnv("RERANK_MODEL"); ok {
+	if v := os.Getenv("RERANK_MODEL"); v != "" {
 		cfg.AIModelConfig.RerankModel = v
 	}
 	if v := os.Getenv("TTS_MODEL"); v != "" {
