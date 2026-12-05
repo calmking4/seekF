@@ -26,5 +26,5 @@ func NewMetrics(businessCollectors ...prometheus.Collector) *Metrics {
 
 // Handler 返回仅导出当前实例指标的HTTP处理器，不查询外部依赖。
 func (m *Metrics) Handler() http.Handler {
-	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
+	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{EnableOpenMetrics: true})
 }

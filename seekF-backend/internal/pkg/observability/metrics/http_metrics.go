@@ -1,9 +1,11 @@
 package metrics
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // HTTPMetrics 持有HTTP请求计数器与耗时直方图，由注册表导出、中间件更新。
@@ -39,7 +41,15 @@ func (m *HTTPMetrics) DurationCollector() prometheus.Collector {
 }
 
 // Record 累计一次请求及其完整处理耗时，durationSeconds单位为秒。
-func (m *HTTPMetrics) Record(method, route string, status int, durationSeconds float64) {
+func (m *HTTPMetrics) Record(ctx context.Context, method, route string, status int, durationSeconds float64) {
 	m.requests.WithLabelValues(method, route, strconv.Itoa(status)).Inc()
-	m.duration.WithLabelValues(method, route).Observe(durationSeconds)
+	duration := m.duration.WithLabelValues(method, route)
+	span := trace.SpanContextFromContext(ctx)
+	if span.IsValid() && span.IsSampled() {
+		if observer, ok := duration.(prometheus.ExemplarObserver); ok {
+			observer.ObserveWithExemplar(durationSeconds, prometheus.Labels{"trace_id": span.TraceID().String()})
+			return
+		}
+	}
+	duration.Observe(durationSeconds)
 }

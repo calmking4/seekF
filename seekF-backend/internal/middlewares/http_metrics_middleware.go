@@ -1,6 +1,7 @@
 package middlewares
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ func (w webSocketResponseWriter) Status() int {
 
 // HTTPMetricsRecorder 定义请求统计接口，避免中间件依赖具体业务指标包。
 type HTTPMetricsRecorder interface {
-	Record(method, route string, status int, durationSeconds float64)
+	Record(ctx context.Context, method, route string, status int, durationSeconds float64)
 }
 
 // HTTPMetricsMiddleware 记录最终响应状态和完整耗时，应安装在Recovery与认证中间件之前。
@@ -36,7 +37,7 @@ func HTTPMetricsMiddleware(recorder HTTPMetricsRecorder) gin.HandlerFunc {
 		if route == "" {
 			route = "unmatched"
 		}
-		recorder.Record(normalizedMethod(c.Request.Method), route, c.Writer.Status(), time.Since(startedAt).Seconds())
+		recorder.Record(c.Request.Context(), normalizedMethod(c.Request.Method), route, c.Writer.Status(), time.Since(startedAt).Seconds())
 	}
 }
 

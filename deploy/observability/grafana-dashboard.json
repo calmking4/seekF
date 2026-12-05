@@ -7,7 +7,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 5,
+  "version": 6,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -58,6 +58,25 @@
         "multi": true,
         "includeAll": true,
         "allValue": ".*"
+      },
+      {
+        "name": "http_route",
+        "label": "HTTP 路由",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(seekf_http_request_duration_seconds_bucket{job=~\"$job\",instance=~\"$instance\",route!~\"/user/(aichat/stream|ws/login)\"}, route)",
+          "refId": "PrometheusVariableQueryEditor-Route"
+        },
+        "refresh": 1,
+        "sort": 1,
+        "multi": false,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": { "text": "All", "value": "$__all" }
       }
     ]
   },
@@ -285,7 +304,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(seekf_http_request_duration_seconds_bucket{job=~\"$job\",instance=~\"$instance\",route!~\"/user/(aichat/stream|ws/login)\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(seekf_http_request_duration_seconds_bucket{job=~\"$job\",instance=~\"$instance\",route=~\"${http_route:regex}\",route!~\"/user/(aichat/stream|ws/login)\"}[$__rate_interval])))",
+          "exemplar": true,
           "legendFormat": "{{instance}}",
           "range": true,
           "instant": false
@@ -594,6 +614,7 @@
         {
           "refId": "A",
           "expr": "histogram_quantile(0.95, sum by (le) (rate(seekf_http_request_duration_seconds_bucket{job=~\"$job\",instance=~\"$instance\",route=\"/user/aichat/stream\"}[$__rate_interval])))",
+          "exemplar": true,
           "legendFormat": "{{instance}}",
           "range": true,
           "instant": false
