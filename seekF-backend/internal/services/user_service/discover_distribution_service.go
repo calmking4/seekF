@@ -138,7 +138,7 @@ func (s *discoverEventConsumer) processFeedEvent(ctx context.Context, id int64) 
 // StartDiscoverFeedConsumer 启动关注消费者，Redis分发及事件状态提交完成后才提交Kafka位点。
 func StartDiscoverFeedConsumer() {
 	if discoverFeedCons == nil {
-		zlog.Error("关注分发消费者未初始化")
+		zlog.Error(context.Background(), "关注分发消费者未初始化")
 		return
 	}
 	go discoverFeedCons.consume(context.Background())
@@ -147,7 +147,7 @@ func StartDiscoverFeedConsumer() {
 // StartDiscoverFeedPublisher 启动关注分发事件可靠投递，Redis收件箱新增时按容量淘汰最旧索引。
 func StartDiscoverFeedPublisher() {
 	if discoverFeedCons == nil {
-		zlog.Error("关注分发投递器未初始化")
+		zlog.Error(context.Background(), "关注分发投递器未初始化")
 		return
 	}
 	s := discoverFeedCons
@@ -155,7 +155,7 @@ func StartDiscoverFeedPublisher() {
 		ctx := context.Background()
 		for ctx.Err() == nil {
 			if err := s.PublishDue(ctx); err != nil {
-				zlog.Warn("投递关注分发失败: " + err.Error())
+				zlog.Warn(ctx, "投递关注分发失败: "+err.Error())
 			}
 			if !waitDiscoverRetry(ctx, time.Second) {
 				return

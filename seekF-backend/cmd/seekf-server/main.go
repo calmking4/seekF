@@ -32,38 +32,38 @@ func main() {
 	ctx := context.Background()
 	// 初始化链路追踪，供HTTP和数据库插桩使用。
 	if err := observability.InitTracing(ctx, configs.GetConfig().TracingConfig); err != nil {
-		zlog.Fatal("初始化OpenTelemetry链路追踪失败: " + err.Error())
+		zlog.Fatal(ctx, "初始化OpenTelemetry链路追踪失败: "+err.Error())
 	}
 	defer observability.ShutdownTracing()
 
 	// 初始化MySQL
 	if err := db.InitMySQL(); err != nil {
-		zlog.Fatal(err.Error())
+		zlog.Fatal(ctx, err.Error())
 	}
 	// 初始化Redis
 	if err := redispkg.InitRedis(ctx); err != nil {
-		zlog.Fatal("初始化Redis失败: " + err.Error())
+		zlog.Fatal(ctx, "初始化Redis失败: "+err.Error())
 	}
 	// 初始化ES
 	if err := db.InitES(ctx); err != nil {
-		zlog.Warn(err.Error())
+		zlog.Warn(ctx, err.Error())
 	}
 	// 初始化Qdrant
 	if err := db.InitQdrant(ctx); err != nil {
-		zlog.Warn(err.Error())
+		zlog.Warn(ctx, err.Error())
 	}
 
 	// 初始化AI模型池
 	if err := ai.InitModelPool(ctx); err != nil {
-		zlog.Warn(err.Error())
+		zlog.Warn(ctx, err.Error())
 	}
 	// 初始化RAG
 	if err := rag.InitRAG(); err != nil {
-		zlog.Fatal(err.Error())
+		zlog.Fatal(ctx, err.Error())
 	}
 	// 初始化MCP客户端
 	if err := mcp.InitMCPClient(ctx); err != nil {
-		zlog.Warn(err.Error())
+		zlog.Warn(ctx, err.Error())
 	}
 	defer mcp.CloseMCPClient()
 
@@ -73,7 +73,7 @@ func main() {
 	go func() {
 		<-shutdownCtx.Done()
 		if err := mcp.CloseMCPClient(); err != nil {
-			zlog.Warn(err.Error())
+			zlog.Warn(shutdownCtx, err.Error())
 		}
 		observability.ShutdownTracing()
 		os.Exit(0)

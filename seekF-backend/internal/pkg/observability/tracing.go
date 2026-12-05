@@ -54,7 +54,7 @@ func InitTracing(ctx context.Context, cfg configs.TracingConfig) error {
 		sdktrace.WithBatcher(exporter),
 	)
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
-		zlog.Warn("OpenTelemetry链路处理异常: " + err.Error())
+		zlog.Warn(context.Background(), "OpenTelemetry链路处理异常: "+err.Error())
 	}))
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	otel.SetTracerProvider(traceProvider)
@@ -69,6 +69,6 @@ func ShutdownTracing() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := traceProvider.Shutdown(ctx); err != nil {
-		zlog.Warn("关闭OpenTelemetry链路追踪失败: " + err.Error())
+		zlog.Warn(ctx, "关闭OpenTelemetry链路追踪失败: "+err.Error())
 	}
 }

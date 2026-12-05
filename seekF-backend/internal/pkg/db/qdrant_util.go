@@ -61,7 +61,7 @@ func InitQdrant(ctx context.Context) error {
 	if err := qdrantClient.Ping(ctx); err != nil {
 		return fmt.Errorf("连接Qdrant失败: %w", err)
 	}
-	zlog.Info(fmt.Sprintf("已连接Qdrant: %s:%d", cfg.QdrantConfig.Host, cfg.QdrantConfig.Port))
+	zlog.Info(ctx, fmt.Sprintf("已连接Qdrant: %s:%d", cfg.QdrantConfig.Host, cfg.QdrantConfig.Port))
 	return nil
 }
 
@@ -104,7 +104,7 @@ func (q *QdrantUtil) EnsureCollection(ctx context.Context, collectionName string
 		return err
 	}
 
-	zlog.Info(fmt.Sprintf("已创建Qdrant集合: %s（GLM语义向量及BM25向量）", collectionName))
+	zlog.Info(ctx, fmt.Sprintf("已创建Qdrant集合: %s（GLM语义向量及BM25向量）", collectionName))
 	return nil
 }
 
@@ -142,7 +142,7 @@ func (q *QdrantUtil) UpsertChunks(ctx context.Context, collectionName string, de
 	if err != nil {
 		return fmt.Errorf("写入知识库向量失败: %w", err)
 	}
-	zlog.Info(fmt.Sprintf("已插入%d个分块到集合%s（GLM语义向量及BM25向量）", len(points), collectionName))
+	zlog.Info(ctx, fmt.Sprintf("已插入%d个分块到集合%s（GLM语义向量及BM25向量）", len(points), collectionName))
 	return nil
 }
 
@@ -228,7 +228,7 @@ func (q *QdrantUtil) DeleteByDocUUID(ctx context.Context, collectionName string,
 		return err
 	}
 
-	zlog.Info(fmt.Sprintf("已删除文档 %s 的向量数据，集合: %s", docUUID, collectionName))
+	zlog.Info(ctx, fmt.Sprintf("已删除文档 %s 的向量数据，集合: %s", docUUID, collectionName))
 	return nil
 }
 

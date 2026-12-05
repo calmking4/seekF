@@ -92,7 +92,7 @@ func (c *SessionController) OpenSession(ctx *gin.Context) {
 	// 绑定请求参数
 	var openSessionReq userreq.OpenSessionRequest
 	if err := ctx.BindJSON(&openSessionReq); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "系统错误", http.StatusBadRequest)
 		return
 	}
@@ -100,7 +100,7 @@ func (c *SessionController) OpenSession(ctx *gin.Context) {
 	// 打开无需好友关系的用户私聊。
 	result, err := c.sessionService.OpenSessionWithInfo(ctx.Request.Context(), userUuid.(string), openSessionReq.ReceiveId)
 	if err != nil {
-		zlog.Info("打开会话服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "打开会话服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -120,7 +120,7 @@ func (c *SessionController) GetSessionList(ctx *gin.Context) {
 	// 调用服务层方法
 	sessionList, err := c.sessionService.GetSessionList(ctx.Request.Context(), userUuid.(string))
 	if err != nil {
-		zlog.Info("获取会话列表服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "获取会话列表服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -140,7 +140,7 @@ func (c *SessionController) DeleteSession(ctx *gin.Context) {
 	// 绑定请求参数
 	var deleteSessionReq userreq.DeleteSessionRequest
 	if err := ctx.BindJSON(&deleteSessionReq); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "系统错误", http.StatusBadRequest)
 		return
 	}
@@ -148,7 +148,7 @@ func (c *SessionController) DeleteSession(ctx *gin.Context) {
 	// 调用服务层方法
 	err := c.sessionService.DeleteSession(ctx.Request.Context(), userUuid.(string), deleteSessionReq.SessionId)
 	if err != nil {
-		zlog.Info("删除会话服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "删除会话服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -168,7 +168,7 @@ func (c *SessionController) CheckOpenSessionAllowed(ctx *gin.Context) {
 	// 绑定请求参数
 	var openSessionReq userreq.OpenSessionRequest
 	if err := ctx.BindJSON(&openSessionReq); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "系统错误", http.StatusBadRequest)
 		return
 	}
@@ -176,7 +176,7 @@ func (c *SessionController) CheckOpenSessionAllowed(ctx *gin.Context) {
 	// 调用服务层方法
 	allowed, err := c.sessionService.CheckOpenSessionAllowed(ctx.Request.Context(), userUuid.(string), openSessionReq.ReceiveId)
 	if err != nil {
-		zlog.Info("检查会话权限服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "检查会话权限服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}

@@ -36,7 +36,7 @@ func NewAIChatController(aiChatService userservice.AIChatService, fileService us
 func (c *AIChatController) CreateSession(ctx *gin.Context) {
 	var req userreq.CreateAISessionRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
@@ -44,7 +44,7 @@ func (c *AIChatController) CreateSession(ctx *gin.Context) {
 	userId := ctx.GetString("Uuid")
 	result, err := c.aiChatService.CreateSession(ctx.Request.Context(), userId, req)
 	if err != nil {
-		zlog.Info("创建会话服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "创建会话服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -56,7 +56,7 @@ func (c *AIChatController) CreateSession(ctx *gin.Context) {
 func (c *AIChatController) GetSessionList(ctx *gin.Context) {
 	var req userreq.GetAISessionListRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
@@ -64,7 +64,7 @@ func (c *AIChatController) GetSessionList(ctx *gin.Context) {
 	userId := ctx.GetString("Uuid")
 	result, err := c.aiChatService.GetSessionList(ctx.Request.Context(), userId, req.Page, req.PageSize)
 	if err != nil {
-		zlog.Info("获取会话列表服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "获取会话列表服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -76,14 +76,14 @@ func (c *AIChatController) GetSessionList(ctx *gin.Context) {
 func (c *AIChatController) GetMessageHistory(ctx *gin.Context) {
 	var req userreq.GetAIMessageHistoryRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
 
 	messageList, total, err := c.aiChatService.GetMessageHistory(ctx.Request.Context(), ctx.GetString("Uuid"), req.SessionId, req.PageSize, req.Cursor, req.Direction)
 	if err != nil {
-		zlog.Info("获取消息历史服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "获取消息历史服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -119,7 +119,7 @@ func (c *AIChatController) StartGeneration(ctx *gin.Context) {
 	if file, err := ctx.FormFile("image"); err == nil {
 		result, err := c.fileService.UploadFile(ctx.Request.Context(), ctx.GetString("Uuid"), file, oss.MessageImage)
 		if err != nil {
-			zlog.Error("上传AI消息图片失败: " + err.Error())
+			zlog.Error(ctx.Request.Context(), "上传AI消息图片失败: "+err.Error())
 			resp.Error(ctx, "图片上传失败", http.StatusInternalServerError)
 			return
 		}
@@ -247,7 +247,7 @@ func (c *AIChatController) SpeechToText(ctx *gin.Context) {
 	}
 	result, err := c.aiChatService.SpeechToText(ctx.Request.Context(), audio)
 	if err != nil {
-		zlog.Error("语音识别失败，用户ID=" + ctx.GetString("Uuid") + ": " + err.Error())
+		zlog.Error(ctx.Request.Context(), "语音识别失败，用户ID="+ctx.GetString("Uuid")+": "+err.Error())
 		resp.Error(ctx, "语音识别失败，请稍后重试", http.StatusBadGateway)
 		return
 	}
@@ -269,7 +269,7 @@ func (c *AIChatController) SpeechToText(ctx *gin.Context) {
 		}
 		if readErr != nil {
 			if readErr != io.EOF && ctx.Request.Context().Err() == nil {
-				zlog.Error("读取语音识别流失败，用户ID=" + ctx.GetString("Uuid") + ": " + readErr.Error())
+				zlog.Error(ctx.Request.Context(), "读取语音识别流失败，用户ID="+ctx.GetString("Uuid")+": "+readErr.Error())
 				fmt.Fprint(ctx.Writer, "data: {\"error\":{\"message\":\"语音识别连接中断，请重试\"}}\n\n")
 				ctx.Writer.Flush()
 			}
@@ -282,14 +282,14 @@ func (c *AIChatController) SpeechToText(ctx *gin.Context) {
 func (c *AIChatController) TextToSpeech(ctx *gin.Context) {
 	var req userreq.TTSRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
 
 	streamResult, err := c.aiChatService.TextToSpeech(ctx.Request.Context(), req.Content, req.Voice)
 	if err != nil {
-		zlog.Error("语音合成失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "语音合成失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -308,14 +308,14 @@ func (c *AIChatController) TextToSpeech(ctx *gin.Context) {
 		n, readErr := streamResult.Body.Read(buf)
 		if n > 0 {
 			if _, writeErr := ctx.Writer.Write(buf[:n]); writeErr != nil {
-				zlog.Error("写入音频数据块失败: " + writeErr.Error())
+				zlog.Error(ctx.Request.Context(), "写入音频数据块失败: "+writeErr.Error())
 				return
 			}
 			ctx.Writer.Flush()
 		}
 		if readErr != nil {
 			if readErr != io.EOF {
-				zlog.Error("读取音频数据流失败: " + readErr.Error())
+				zlog.Error(ctx.Request.Context(), "读取音频数据流失败: "+readErr.Error())
 			}
 			break
 		}
@@ -326,7 +326,7 @@ func (c *AIChatController) TextToSpeech(ctx *gin.Context) {
 func (c *AIChatController) DeleteSession(ctx *gin.Context) {
 	var req userreq.DeleteAISessionRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}

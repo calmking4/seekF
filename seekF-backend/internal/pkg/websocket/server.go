@@ -58,14 +58,14 @@ func (s *Server) Start() {
 }
 
 // SendClientToLogin 同步注册连接，避免第一条请求早于注册。
-func (s *Server) SendClientToLogin(client *Client) {
+func (s *Server) SendClientToLogin(ctx context.Context, client *Client) {
 	s.mutex.Lock()
 	if s.Clients[client.Uuid] == nil {
 		s.Clients[client.Uuid] = make(map[*Client]struct{})
 	}
 	s.Clients[client.Uuid][client] = struct{}{}
 	s.mutex.Unlock()
-	client.enqueue(&MessageBack{Message: []byte(`{"type":"connected"}`)})
+	client.enqueue(ctx, &MessageBack{Message: []byte(`{"type":"connected"}`)})
 }
 
 // SendClientToLogout 仅移除指定连接，旧标签页退出不影响新连接。
@@ -99,14 +99,14 @@ func (s *Server) RemoveClient(userId string) {
 }
 
 // PushNotification 向用户的在线网页推送，通道满时关闭慢连接以触发重连补拉。
-func (s *Server) PushNotification(userId string, notification interface{}) {
+func (s *Server) PushNotification(ctx context.Context, userId string, notification interface{}) {
 	msg, err := json.Marshal(notification)
 	if err != nil {
-		zlog.Error("序列化网页通知失败: " + err.Error())
+		zlog.Error(ctx, "序列化网页通知失败: "+err.Error())
 		return
 	}
 	for _, client := range s.clientsFor(userId) {
-		client.enqueue(&MessageBack{Message: msg})
+		client.enqueue(ctx, &MessageBack{Message: msg})
 	}
 }
 
@@ -116,14 +116,14 @@ func (s *Server) handlePrivateMessage(client *Client, request userreq.ChatMessag
 	defer cancel()
 	result, err := s.sessionService.SendPrivateMessage(ctx, client.Uuid, request)
 	if err != nil {
-		zlog.Warn(fmt.Sprintf("保存私信失败，用户=%s，请求=%s: %s", client.Uuid, request.ClientMessageId, err.Error()))
-		client.sendError(request.ClientMessageId, err.Error())
+		zlog.Warn(ctx, fmt.Sprintf("保存私信失败，用户=%s，请求=%s: %s", client.Uuid, request.ClientMessageId, err.Error()))
+		client.sendError(ctx, request.ClientMessageId, err.Error())
 		return
 	}
 	message := result.Message
 	// 重试不能重新展示发送者已删除的正文，也不重复投递给接收方。
 	if message.SendDeletedAt != nil {
-		client.sendJSON(map[string]interface{}{"type": "message_deleted", "uuid": message.Uuid, "user_id": client.Uuid, "client_msg_id": request.ClientMessageId})
+		client.sendJSON(ctx, map[string]interface{}{"type": "message_deleted", "uuid": message.Uuid, "user_id": client.Uuid, "client_msg_id": request.ClientMessageId})
 		return
 	}
 	response := userresp.GetMessageListRespond{
@@ -134,15 +134,15 @@ func (s *Server) handlePrivateMessage(client *Client, request userreq.ChatMessag
 		FileName: message.FileName, FileSize: message.FileSize, CreatedAt: message.CreatedAt.Format("2006-01-02 15:04:05"),
 	}
 	if message.Type == constants.MessageRecalled {
-		client.sendJSON(map[string]interface{}{"type": "message_recalled", "uuid": message.Uuid, "send_id": message.SendId, "receive_id": message.ReceiveId, "client_msg_id": request.ClientMessageId})
+		client.sendJSON(ctx, map[string]interface{}{"type": "message_recalled", "uuid": message.Uuid, "send_id": message.SendId, "receive_id": message.ReceiveId, "client_msg_id": request.ClientMessageId})
 		return
 	}
 	if result.Duplicate {
-		client.sendJSON(response)
+		client.sendJSON(ctx, response)
 		return
 	}
-	s.PushNotification(message.SendId, response)
+	s.PushNotification(ctx, message.SendId, response)
 	response.SessionId = result.ReceiverSessionId
 	response.ClientMessageId = ""
-	s.PushNotification(message.ReceiveId, response)
+	s.PushNotification(ctx, message.ReceiveId, response)
 }

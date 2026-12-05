@@ -54,7 +54,7 @@ func consumeAICommentBatches(ctx context.Context, reader aiCommentReader, proces
 			cancel()
 			if err != nil {
 				if !errors.Is(err, context.DeadlineExceeded) {
-					zlog.Error("从Kafka读取AI评论任务失败: " + err.Error())
+					zlog.Error(ctx, "从Kafka读取AI评论任务失败: "+err.Error())
 					if !waitAICommentRetry(ctx) {
 						return
 					}
@@ -78,7 +78,7 @@ func consumeAICommentBatches(ctx context.Context, reader aiCommentReader, proces
 			if err := reader.CommitMessages(ctx, messages...); err == nil {
 				break
 			} else {
-				zlog.Error("提交AI评论消费位点失败: " + err.Error())
+				zlog.Error(ctx, "提交AI评论消费位点失败: "+err.Error())
 				if !waitAICommentRetry(ctx) {
 					return
 				}

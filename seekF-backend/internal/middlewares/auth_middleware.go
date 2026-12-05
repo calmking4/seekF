@@ -30,7 +30,7 @@ func TokenRedisAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		sess, err := auth.GetSession(tokenString)
+		sess, err := auth.GetSession(c.Request.Context(), tokenString)
 		if err != nil {
 			resp.Error(c, "token 无效或已过期", 401)
 			c.Abort()

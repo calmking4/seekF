@@ -88,7 +88,7 @@ func NewAIChatService(sessionDAO userdao.SessionDAO, messageDAO userdao.MessageD
 func (s *AIChatServiceImpl) CreateSession(ctx context.Context, userId string, req userreq.CreateAISessionRequest) (*userresp.CreateAISessionRespond, error) {
 	session, err := s.sessionDAO.CreateAISession(ctx, userId, req.ModelType)
 	if err != nil {
-		zlog.Error("创建AI会话失败: " + err.Error())
+		zlog.Error(ctx, "创建AI会话失败: "+err.Error())
 		return nil, fmt.Errorf("创建会话失败")
 	}
 
@@ -110,7 +110,7 @@ func (s *AIChatServiceImpl) GetSessionList(ctx context.Context, userId string, p
 
 	sessions, err := s.sessionDAO.GetAISessionList(ctx, userId)
 	if err != nil {
-		zlog.Error("获取AI会话列表失败: " + err.Error())
+		zlog.Error(ctx, "获取AI会话列表失败: "+err.Error())
 		return nil, fmt.Errorf("获取会话列表失败")
 	}
 
@@ -155,13 +155,13 @@ func (s *AIChatServiceImpl) GetMessageHistory(ctx context.Context, userId, sessi
 
 	total, err := s.messageDAO.CountMessagesBySessionId(ctx, sessionId)
 	if err != nil {
-		zlog.Error("统计AI消息失败: " + err.Error())
+		zlog.Error(ctx, "统计AI消息失败: "+err.Error())
 		return nil, 0, fmt.Errorf("获取消息历史失败")
 	}
 
 	messages, err := s.messageDAO.GetMessagesBySessionIdWithCursor(ctx, sessionId, cursor, pageSize, direction)
 	if err != nil {
-		zlog.Error("获取AI消息失败: " + err.Error())
+		zlog.Error(ctx, "获取AI消息失败: "+err.Error())
 		return nil, 0, fmt.Errorf("获取消息历史失败")
 	}
 
@@ -335,7 +335,7 @@ func (s *AIChatServiceImpl) StartMessageStream(ctx context.Context, userId strin
 	message, err := s.prepareAIMessage(prepareCtx, userId, req, info.UserMessageId)
 	if err != nil {
 		if cleanupErr := redispkg.GetClient().Del(prepareCtx, constants.AIStreamKeyPrefix+info.StreamId).Err(); cleanupErr != nil {
-			zlog.Warn("清理未启动AI回答缓存失败，streamId=" + info.StreamId + ": " + cleanupErr.Error())
+			zlog.Warn(prepareCtx, "清理未启动AI回答缓存失败，streamId="+info.StreamId+": "+cleanupErr.Error())
 		}
 		return nil, err
 	}
@@ -363,7 +363,7 @@ func (s *AIChatServiceImpl) runMessageStream(ctx context.Context, cancel context
 				return
 			case <-ticker.C:
 				if err := appendAIStreamEvent(ctx, writer, "heartbeat", struct{}{}); err != nil {
-					zlog.Error("AI回答心跳写入失败，streamId=" + info.StreamId + ": " + err.Error())
+					zlog.Error(ctx, "AI回答心跳写入失败，streamId="+info.StreamId+": "+err.Error())
 					cancel()
 					return
 				}
@@ -377,15 +377,15 @@ func (s *AIChatServiceImpl) runMessageStream(ctx context.Context, cancel context
 		close(stopHeartbeat)
 		<-heartbeatDone
 		// 即使生成已超时，也留出独立时间写终态；完成事件必须晚于数据库提交。
-		finishCtx, finishCancel := context.WithTimeout(context.Background(), constants.AIStreamRedisTimeout)
+		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), constants.AIStreamRedisTimeout)
 		defer finishCancel()
 		kind, payload := "done", map[string]string{"message_id": info.MessageId}
 		if resultErr != nil {
 			kind, payload = "error", map[string]string{"error": resultErr.Error()}
-			zlog.Error("AI回答生成失败，streamId=" + info.StreamId + ": " + resultErr.Error())
+			zlog.Error(ctx, "AI回答生成失败，streamId="+info.StreamId+": "+resultErr.Error())
 		}
 		if err := appendAIStreamEvent(finishCtx, writer, kind, payload); err != nil {
-			zlog.Error("保存AI回答终态失败，streamId=" + info.StreamId + ": " + err.Error())
+			zlog.Error(finishCtx, "保存AI回答终态失败，streamId="+info.StreamId+": "+err.Error())
 		}
 	}()
 	resultErr = s.generateAIMessage(ctx, userId, req, message, info.MessageId,
@@ -507,7 +507,7 @@ func (s *AIChatServiceImpl) prepareAIMessage(ctx context.Context, userId string,
 	// 校验AI会话是否存在
 	session, err := s.sessionDAO.GetAISessionByUuid(ctx, req.SessionId)
 	if err != nil {
-		zlog.Error("获取AI会话失败: " + err.Error())
+		zlog.Error(ctx, "获取AI会话失败: "+err.Error())
 		return nil, fmt.Errorf("会话不存在")
 	}
 	if session == nil || session.SendId != userId {
@@ -517,7 +517,7 @@ func (s *AIChatServiceImpl) prepareAIMessage(ctx context.Context, userId string,
 	// 获取用户信息
 	user, err := s.userInfoDAO.FindUserByUuid(ctx, userId)
 	if err != nil {
-		zlog.Error("获取用户信息失败: " + err.Error())
+		zlog.Error(ctx, "获取用户信息失败: "+err.Error())
 		return nil, fmt.Errorf("系统错误")
 	}
 
@@ -562,20 +562,20 @@ func (s *AIChatServiceImpl) prepareAIMessage(ctx context.Context, userId string,
 		}
 
 		if err := txMessageDAO.CreateMessage(ctx, userMessage); err != nil {
-			zlog.Error("保存用户消息失败: " + err.Error())
+			zlog.Error(ctx, "保存用户消息失败: "+err.Error())
 			return fmt.Errorf("发送消息失败")
 		}
 
 		// 更新会话最后一条消息
 		if err := txSessionDAO.UpdateSessionLastMessage(ctx, req.SessionId, content, userMessage.CreatedAt); err != nil {
-			zlog.Error("更新会话最后消息失败: " + err.Error())
+			zlog.Error(ctx, "更新会话最后消息失败: "+err.Error())
 			return fmt.Errorf("更新会话失败")
 		}
 
 		// 如果是第一消息，更新会话第一条消息
 		if current.FirstMessage == "" {
 			if err := txSessionDAO.UpdateSessionFirstMessage(ctx, req.SessionId, content); err != nil {
-				zlog.Error("更新会话首条消息失败: " + err.Error())
+				zlog.Error(ctx, "更新会话首条消息失败: "+err.Error())
 				return fmt.Errorf("更新会话失败")
 			}
 		}
@@ -596,7 +596,7 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 	// 使用DESC排序获取最近的消息，然后反转为正序
 	messages, err := s.messageDAO.GetMessagesBySessionIdDesc(ctx, req.SessionId, 100, 0)
 	if err != nil {
-		zlog.Error("获取消息历史上下文失败: " + err.Error())
+		zlog.Error(ctx, "获取消息历史上下文失败: "+err.Error())
 		messages = []models.Message{}
 	} else {
 		// 反转为时间正序（从旧到新）
@@ -627,7 +627,7 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 	if req.UseKnowledge && s.knowledgeService != nil {
 		selectedResults, err := s.searchKnowledgeContext(ctx, userId, userMessage, messages)
 		if err != nil {
-			zlog.Warn("知识库检索失败，用户ID=" + userId + ": " + err.Error())
+			zlog.Warn(ctx, "知识库检索失败，用户ID="+userId+": "+err.Error())
 		} else if len(selectedResults) > 0 {
 			knowledgeContext := "以下是你应该了解的知识库内容：\n"
 			for i, result := range selectedResults {
@@ -636,7 +636,7 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 			references = knowledgeReferences(selectedResults)
 			knowledgeContext += "请根据以上知识库内容回答用户的问题。如果知识库没有相关信息，请忽略并按你原来的知识回答。"
 			systemPrompt = knowledgeContext + "\n\n" + systemPrompt
-			zlog.Info(fmt.Sprintf("知识库上下文已选取%d个分块，用户ID=%s", len(selectedResults), userId))
+			zlog.Info(ctx, fmt.Sprintf("知识库上下文已选取%d个分块，用户ID=%s", len(selectedResults), userId))
 		}
 	}
 	if len(references) > 0 && onSources != nil {
@@ -706,7 +706,7 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 	pool := aipkg.GetModelPool()
 	chatModel := pool.GetModel(req.ModelType)
 	if chatModel == nil {
-		zlog.Error(req.ModelType + " 模型不可用")
+		zlog.Error(ctx, req.ModelType+" 模型不可用")
 		return fmt.Errorf("模型不可用")
 	}
 
@@ -714,7 +714,7 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 	// 若 MCP 工具不可用/初始化失败，则回退为普通单轮流式。
 	finalContent, handled, sources, posts, err := runMCPAgentFlow(ctx, userId, chatModel, chatMessages, onChunk, req.UseWebSearch)
 	if err != nil {
-		zlog.Error("MCP代理流程失败: " + err.Error())
+		zlog.Error(ctx, "MCP代理流程失败: "+err.Error())
 		return fmt.Errorf("AI响应失败")
 	}
 	if handled {
@@ -741,7 +741,7 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 
 	finalContent, err = streamChatModel(ctx, chatModel, chatMessages, onChunk)
 	if err != nil {
-		zlog.Error("调用AI模型流失败: " + err.Error())
+		zlog.Error(ctx, "调用AI模型流失败: "+err.Error())
 		return fmt.Errorf("AI响应失败")
 	}
 
@@ -787,10 +787,10 @@ func (s *AIChatServiceImpl) searchKnowledgeContext(ctx context.Context, userId s
 		started := time.Now()
 		rewritten, err := ragInst.RewriteQuery(ctx, query, knowledgeRewriteHistory(messages, userId, current.Uuid))
 		if err != nil {
-			zlog.Warn(fmt.Sprintf("知识库查询改写失败，使用原始问题，用户ID=%s，耗时=%s: %v", userId, time.Since(started), err))
+			zlog.Warn(ctx, fmt.Sprintf("知识库查询改写失败，使用原始问题，用户ID=%s，耗时=%s: %v", userId, time.Since(started), err))
 		} else if rewritten != query {
 			query = rewritten
-			zlog.Debug(fmt.Sprintf("知识库查询改写完成，用户ID=%s，耗时=%s", userId, time.Since(started)))
+			zlog.Debug(ctx, fmt.Sprintf("知识库查询改写完成，用户ID=%s，耗时=%s", userId, time.Since(started)))
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -814,7 +814,7 @@ func (s *AIChatServiceImpl) searchKnowledgeContext(ctx context.Context, userId s
 		return nil, ctx.Err()
 	}
 	if err != nil {
-		zlog.Warn(fmt.Sprintf("知识库精排失败，使用融合排名，用户ID=%s，耗时=%s: %v", userId, time.Since(started), err))
+		zlog.Warn(ctx, fmt.Sprintf("知识库精排失败，使用融合排名，用户ID=%s，耗时=%s: %v", userId, time.Since(started), err))
 	}
 	if len(ranked) == 0 {
 		return results[:limit], nil
@@ -824,7 +824,7 @@ func (s *AIChatServiceImpl) searchKnowledgeContext(ctx context.Context, userId s
 		selected[i] = results[match.Index]
 		selected[i].RerankScore = &match.Score
 	}
-	zlog.Debug(fmt.Sprintf("知识库精排完成，用户ID=%s，候选数=%d，耗时=%s", userId, len(results), time.Since(started)))
+	zlog.Debug(ctx, fmt.Sprintf("知识库精排完成，用户ID=%s，候选数=%d，耗时=%s", userId, len(results), time.Since(started)))
 	return selected, nil
 }
 
@@ -921,7 +921,7 @@ func (s *AIChatServiceImpl) persistAndCompleteAIMessage(ctx context.Context, req
 		}
 		return nil
 	}); err != nil {
-		zlog.Error("持久化AI回答失败，sessionId=" + req.SessionId + ": " + err.Error())
+		zlog.Error(ctx, "持久化AI回答失败，sessionId="+req.SessionId+": "+err.Error())
 		return err
 	}
 
@@ -946,7 +946,7 @@ func streamChatModel(ctx context.Context, m einomodel.ToolCallingChatModel, mess
 			break
 		}
 		if err != nil {
-			zlog.Error("读取流数据块失败: " + err.Error())
+			zlog.Error(ctx, "读取流数据块失败: "+err.Error())
 			return fullContent.String(), fmt.Errorf("读取模型输出失败: %w", err)
 		}
 
@@ -970,7 +970,7 @@ func runMCPAgentFlow(ctx context.Context, userId string, chatModel einomodel.Too
 	onChunk func(chunk string) error, enableWebSearch bool) (finalContent string, handled bool, sources []toolpkg.SearchSource, posts []toolpkg.DiscoverPostItem, err error) {
 	toolInfos, toolByName, err := mcppkg.FilteredMCPToolBinding(ctx, enableWebSearch)
 	if err != nil {
-		zlog.Error("获取MCP工具失败: " + err.Error())
+		zlog.Error(ctx, "获取MCP工具失败: "+err.Error())
 		return "", false, nil, nil, nil
 	}
 	if len(toolInfos) == 0 {
@@ -979,7 +979,7 @@ func runMCPAgentFlow(ctx context.Context, userId string, chatModel einomodel.Too
 
 	modelWithTools, err := chatModel.WithTools(toolInfos)
 	if err != nil {
-		zlog.Error("绑定工具失败: " + err.Error())
+		zlog.Error(ctx, "绑定工具失败: "+err.Error())
 		return "", false, nil, nil, nil
 	}
 
@@ -994,7 +994,7 @@ func runMCPAgentFlow(ctx context.Context, userId string, chatModel einomodel.Too
 	// 如果 AI 觉得不需要工具（比如问"1+1=?"），ToolCalls 为空，回退到普通流式回答。
 	first, err := modelWithTools.Generate(ctx, chatMessages)
 	if err != nil {
-		zlog.Error("MCP代理生成(工具决策)失败: " + err.Error())
+		zlog.Error(ctx, "MCP代理生成(工具决策)失败: "+err.Error())
 		return "", false, nil, nil, nil
 	}
 
@@ -1117,12 +1117,12 @@ func (s *AIChatServiceImpl) DeleteSession(ctx context.Context, userId, sessionId
 		}
 
 		if err := txMessageDAO.DeleteMessagesBySessionId(ctx, sessionId); err != nil {
-			zlog.Error("删除AI会话消息失败: " + err.Error())
+			zlog.Error(ctx, "删除AI会话消息失败: "+err.Error())
 			return fmt.Errorf("删除会话消息失败")
 		}
 
 		if err := txSessionDAO.DeleteAISession(ctx, sessionId); err != nil {
-			zlog.Error("删除AI会话失败: " + err.Error())
+			zlog.Error(ctx, "删除AI会话失败: "+err.Error())
 			return fmt.Errorf("删除会话失败")
 		}
 
@@ -1132,7 +1132,7 @@ func (s *AIChatServiceImpl) DeleteSession(ctx context.Context, userId, sessionId
 		return err
 	}
 
-	zlog.Info("删除AI会话成功: " + sessionId)
+	zlog.Info(ctx, "删除AI会话成功: "+sessionId)
 	return nil
 }
 

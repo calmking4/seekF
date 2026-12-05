@@ -450,7 +450,7 @@ func (s *DiscoverFeedServiceImpl) listRankedFeed(ctx context.Context, userId str
 		if err != nil || ids == nil {
 			businessmetrics.RecordDiscoverFeedFallback(input.Source)
 			if err != nil {
-				zlog.Warn("推荐或热榜首屏降级为时间流，userId=" + userId + ": " + err.Error())
+				zlog.Warn(ctx, "推荐或热榜首屏降级为时间流，userId="+userId+": "+err.Error())
 			}
 			boundary.Mode = "time"
 			boundary.Version, boundary.Position = "", 0
@@ -684,7 +684,7 @@ func (s *DiscoverFeedServiceImpl) rebuildDiscoverInbox(ctx context.Context, user
 		releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(ctx), constants.DiscoverInboxReadTimeout)
 		defer releaseCancel()
 		if err := releaseDiscoverInboxBuild(releaseCtx, userID, token); err != nil {
-			zlog.Warn("释放关注收件箱重建锁失败，userId=" + userID + ": " + err.Error())
+			zlog.Warn(releaseCtx, "释放关注收件箱重建锁失败，userId="+userID+": "+err.Error())
 		}
 	}()
 	// 不缓存拉黑过滤结果，解除拉黑后仍可从同一索引召回，权限统一在最终查询检查。

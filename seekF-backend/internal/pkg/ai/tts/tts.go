@@ -69,7 +69,7 @@ func Synthesize(ctx context.Context, content string, voice string) (*StreamResul
 	client := &http.Client{Timeout: 3 * time.Minute}
 	resp, err := client.Do(req)
 	if err != nil {
-		zlog.Error("TTS API调用失败: " + err.Error())
+		zlog.Error(ctx, "TTS API调用失败: "+err.Error())
 		return nil, fmt.Errorf("调用TTS服务失败")
 	}
 	// 注意：不 defer resp.Body.Close()，调用方负责关闭
@@ -77,11 +77,11 @@ func Synthesize(ctx context.Context, content string, voice string) (*StreamResul
 	if resp.StatusCode != http.StatusOK {
 		errBody, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		zlog.Error(fmt.Sprintf("TTS API返回 %d: %s", resp.StatusCode, string(errBody)))
+		zlog.Error(ctx, fmt.Sprintf("TTS API返回 %d: %s", resp.StatusCode, string(errBody)))
 		return nil, fmt.Errorf("TTS服务返回错误: %d", resp.StatusCode)
 	}
 
-	zlog.Info("TTS流式响应开始，解析SSE并输出裸PCM")
+	zlog.Info(ctx, "TTS流式响应开始，解析SSE并输出裸PCM")
 
 	return &StreamResult{
 		Body:   wrapSSEPCMStream(resp.Body),

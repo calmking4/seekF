@@ -597,7 +597,7 @@ func scanSupportOrders(ctx context.Context) {
 		return err
 	})
 	if err != nil {
-		zlog.Error("领取助力订单补偿失败: " + err.Error())
+		zlog.Error(ctx, "领取助力订单补偿失败: "+err.Error())
 		return
 	}
 	var workers sync.WaitGroup
@@ -612,13 +612,13 @@ func scanSupportOrders(ctx context.Context) {
 			message := ""
 			if err != nil {
 				message = err.Error()
-				zlog.Error("助力订单查单补偿失败，订单号=" + row.OrderNo + ": " + message)
+				zlog.Error(ctx, "助力订单查单补偿失败，订单号="+row.OrderNo+": "+message)
 			}
 			if len([]rune(message)) > 300 {
 				message = string([]rune(message)[:300])
 			}
 			if err := userdao.NewSupportDAO(db.GormDB.WithContext(ctx)).FinishAttempt(ctx, row, message); err != nil {
-				zlog.Error("保存助力订单补偿结果失败，订单号=" + row.OrderNo + ": " + err.Error())
+				zlog.Error(ctx, "保存助力订单补偿结果失败，订单号="+row.OrderNo+": "+err.Error())
 			}
 		}(row)
 	}
@@ -761,7 +761,7 @@ func confirmSupportRefund(ctx context.Context, row models.SupportOrder, refunded
 
 // supportRefundFailure 记录明确失败或人工核对原因，未知结果保持处理中。
 func supportRefundFailure(ctx context.Context, row models.SupportOrder, message string) error {
-	zlog.Warn("助力退款失败或需要人工核对，订单号=" + row.OrderNo + ": " + message)
+	zlog.Warn(ctx, "助力退款失败或需要人工核对，订单号="+row.OrderNo+": "+message)
 	return userdao.NewSupportDAO(db.GormDB.WithContext(ctx)).FailRefund(ctx, row, message)
 }
 
@@ -864,7 +864,7 @@ func scanSupportRefunds(ctx context.Context) {
 		return err
 	})
 	if err != nil {
-		zlog.Error("领取助力退款核对任务失败: " + err.Error())
+		zlog.Error(ctx, "领取助力退款核对任务失败: "+err.Error())
 		return
 	}
 	var workers sync.WaitGroup
@@ -882,7 +882,7 @@ func scanSupportRefunds(ctx context.Context) {
 			}
 			if err != nil {
 				message = err.Error()
-				zlog.Error("助力退款处理或资金核对失败，订单号=" + row.OrderNo + ": " + message)
+				zlog.Error(ctx, "助力退款处理或资金核对失败，订单号="+row.OrderNo+": "+message)
 				if row.RefundStatus == constants.SupportRefundFailed && row.LastError != "" {
 					// 后续核对的网络错误不能覆盖原退款失败或资金差异原因。
 					message = row.LastError
@@ -894,7 +894,7 @@ func scanSupportRefunds(ctx context.Context) {
 				message = string([]rune(message)[:300])
 			}
 			if err := userdao.NewSupportDAO(db.GormDB.WithContext(ctx)).FinishRefundAttempt(ctx, row, message, next); err != nil {
-				zlog.Error("保存助力退款核对结果失败，订单号=" + row.OrderNo + ": " + err.Error())
+				zlog.Error(ctx, "保存助力退款核对结果失败，订单号="+row.OrderNo+": "+err.Error())
 			}
 		}(row)
 	}
@@ -1568,7 +1568,7 @@ func scanSupportWithdrawals(ctx context.Context) {
 	rows, err := dao.ListPendingWithdraw(ctx,
 		configs.GetConfig().AlipayConfig.Environment)
 	if err != nil {
-		zlog.Error("查询待处理提现失败: " + err.Error())
+		zlog.Error(ctx, "查询待处理提现失败: "+err.Error())
 		return
 	}
 	var workers sync.WaitGroup
@@ -1581,7 +1581,7 @@ func scanSupportWithdrawals(ctx context.Context) {
 
 				row.Id, now)
 			if err != nil {
-				zlog.Error("领取提现处理失败: " + err.Error())
+				zlog.Error(ctx, "领取提现处理失败: "+err.Error())
 				return
 			}
 			if !claimed {
@@ -1598,7 +1598,7 @@ func scanSupportWithdrawals(ctx context.Context) {
 				if err := dao.FinishWithdraw(ctx,
 
 					row, message); err != nil {
-					zlog.Error("保存提现处理说明失败: " + err.Error())
+					zlog.Error(ctx, "保存提现处理说明失败: "+err.Error())
 				}
 			}
 		}(row)

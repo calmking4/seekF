@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"sync"
 
 	"seekF-backend/internal/pkg/ai/mcp/tool"
@@ -39,7 +40,7 @@ func InitMCPServer() error {
 		mcpServer.AddTool(webSearchTool.GetWebSearchTool(), webSearchTool.HandleWebSearchRequest)
 		mcpServer.AddTool(discoverPostsTool.GetDiscoverPostsTool(), discoverPostsTool.HandleDiscoverPostsRequest)
 
-		zlog.Info("MCP服务器初始化完成，包含天气、汇率、网页搜索和帖子搜索工具")
+		zlog.Info(context.Background(), "MCP服务器初始化完成，包含天气、汇率、网页搜索和帖子搜索工具")
 	})
 	return initErr
 }
@@ -48,7 +49,7 @@ func InitMCPServer() error {
 func GetMCPServer() *server.MCPServer {
 	if mcpServer == nil {
 		if err := InitMCPServer(); err != nil {
-			zlog.Error("初始化MCP服务器失败: " + err.Error())
+			zlog.Error(context.Background(), "初始化MCP服务器失败: "+err.Error())
 			return nil
 		}
 	}

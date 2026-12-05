@@ -1,6 +1,7 @@
 package sms
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"seekF-backend/internal/configs"
@@ -14,20 +15,20 @@ import (
 )
 
 // SendCode 根据配置选择号码认证或原短信服务发送验证码。
-func SendCode(telephone, code string) error {
+func SendCode(ctx context.Context, telephone, code string) error {
 	cfg := configs.GetConfig().AuthCodeConfig
 	switch strings.TrimSpace(cfg.Provider) {
 	case "pnvs":
-		return SendSMSVerifyCode(telephone, code)
+		return SendSMSVerifyCode(ctx, telephone, code)
 	case "sms", "":
-		return SendSMSCode(telephone, code)
+		return SendSMSCode(ctx, telephone, code)
 	default:
 		return fmt.Errorf("不支持的短信发送方式：%s", cfg.Provider)
 	}
 }
 
 // SendSMSVerifyCode 通过号码认证发送自定义验证码，由现有 Redis 流程负责校验。
-func SendSMSVerifyCode(telephone, code string) error {
+func SendSMSVerifyCode(ctx context.Context, telephone, code string) error {
 	cfg := configs.GetConfig().AuthCodeConfig
 	if strings.TrimSpace(cfg.AccessKeyID) == "" || strings.TrimSpace(cfg.AccessKeySecret) == "" {
 		return fmt.Errorf("号码认证访问密钥未配置")
@@ -45,11 +46,11 @@ func SendSMSVerifyCode(telephone, code string) error {
 	if err != nil {
 		return fmt.Errorf("创建号码认证客户端失败：%w", err)
 	}
-	return sendSMSVerifyCode(client, cfg, telephone, code)
+	return sendSMSVerifyCode(ctx, client, cfg, telephone, code)
 }
 
 // sendSMSVerifyCode 提交号码认证请求并检查业务结果，避免将失败或空响应视为成功。
-func sendSMSVerifyCode(client *dypnsapi.Client, cfg configs.AuthCodeConfig, telephone, code string) error {
+func sendSMSVerifyCode(ctx context.Context, client *dypnsapi.Client, cfg configs.AuthCodeConfig, telephone, code string) error {
 	// 显式传入验证码及五分钟有效期，与 Redis 的验证码内容和有效期一致。
 	params, err := json.Marshal(map[string]string{"code": code, "min": "5"})
 	if err != nil {
@@ -76,6 +77,6 @@ func sendSMSVerifyCode(client *dypnsapi.Client, cfg configs.AuthCodeConfig, tele
 	if resp.Body.Model != nil {
 		requestID = tea.StringValue(resp.Body.Model.RequestId)
 	}
-	zlog.Info("号码认证短信提交成功，请求编号：" + requestID)
+	zlog.Info(ctx, "号码认证短信提交成功，请求编号："+requestID)
 	return nil
 }

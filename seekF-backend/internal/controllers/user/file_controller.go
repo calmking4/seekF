@@ -33,7 +33,7 @@ func (c *FileController) UploadFile(ctx *gin.Context) {
 	// 获取上传的文件
 	file, err := ctx.FormFile("file")
 	if err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "请选择要上传的文件", http.StatusBadRequest)
 		return
 	}
@@ -43,7 +43,7 @@ func (c *FileController) UploadFile(ctx *gin.Context) {
 	// 调用服务层上传文件
 	result, err := c.fileService.UploadFile(ctx.Request.Context(), ctx.GetString("Uuid"), file, fileType)
 	if err != nil {
-		zlog.Error(fmt.Sprintf("上传文件失败，用户=%s，文件=%s，大小=%d字节: %v", ctx.GetString("Uuid"), file.Filename, file.Size, err))
+		zlog.Error(ctx.Request.Context(), fmt.Sprintf("上传文件失败，用户=%s，文件=%s，大小=%d字节: %v", ctx.GetString("Uuid"), file.Filename, file.Size, err))
 		if errors.Is(err, userservice.ErrInvalidUpload) {
 			resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		} else {
@@ -59,14 +59,14 @@ func (c *FileController) UploadFile(ctx *gin.Context) {
 func (c *FileController) InitMultipartUpload(ctx *gin.Context) {
 	var req userreq.InitMultipartUploadRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error("初始化分片上传参数错误: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "初始化分片上传参数错误: "+err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
 
 	result, err := c.fileService.InitMultipartUpload(ctx.Request.Context(), ctx.GetString("Uuid"), req)
 	if err != nil {
-		zlog.Error("初始化分片上传失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "初始化分片上传失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -98,14 +98,14 @@ func (c *FileController) UploadPart(ctx *gin.Context) {
 
 	file, err := ctx.FormFile("file")
 	if err != nil {
-		zlog.Error("读取分片文件失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "读取分片文件失败: "+err.Error())
 		resp.Error(ctx, "请选择分片文件", http.StatusBadRequest)
 		return
 	}
 
 	etag, err := c.fileService.UploadPart(ctx.Request.Context(), ctx.GetString("Uuid"), objectKey, uploadId, int32(partNumber), file)
 	if err != nil {
-		zlog.Error("上传分片失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "上传分片失败: "+err.Error())
 		resp.Error(ctx, "上传分片失败", http.StatusInternalServerError)
 		return
 	}
@@ -120,14 +120,14 @@ func (c *FileController) UploadPart(ctx *gin.Context) {
 func (c *FileController) ListUploadParts(ctx *gin.Context) {
 	var req userreq.ListUploadPartsRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error("查询分片参数错误: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "查询分片参数错误: "+err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
 
 	parts, err := c.fileService.ListUploadParts(ctx.Request.Context(), ctx.GetString("Uuid"), req.ObjectKey, req.UploadId)
 	if err != nil {
-		zlog.Error("查询已上传分片失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "查询已上传分片失败: "+err.Error())
 		resp.Error(ctx, "查询分片失败", http.StatusInternalServerError)
 		return
 	}
@@ -148,14 +148,14 @@ func (c *FileController) ListUploadParts(ctx *gin.Context) {
 func (c *FileController) CompleteMultipartUpload(ctx *gin.Context) {
 	var req userreq.CompleteMultipartUploadRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error("完成分片上传参数错误: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "完成分片上传参数错误: "+err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
 
 	result, err := c.fileService.CompleteMultipartUpload(ctx.Request.Context(), ctx.GetString("Uuid"), req)
 	if err != nil {
-		zlog.Error("完成分片上传失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "完成分片上传失败: "+err.Error())
 		resp.Error(ctx, "合并分片失败", http.StatusInternalServerError)
 		return
 	}
@@ -170,13 +170,13 @@ func (c *FileController) CompleteMultipartUpload(ctx *gin.Context) {
 func (c *FileController) AbortMultipartUpload(ctx *gin.Context) {
 	var req userreq.AbortMultipartUploadRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error("取消分片上传参数错误: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "取消分片上传参数错误: "+err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
 
 	if err := c.fileService.AbortMultipartUpload(ctx.Request.Context(), ctx.GetString("Uuid"), req.ObjectKey, req.UploadId); err != nil {
-		zlog.Error("取消分片上传失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "取消分片上传失败: "+err.Error())
 		resp.Error(ctx, "取消上传失败", http.StatusInternalServerError)
 		return
 	}
@@ -188,7 +188,7 @@ func (c *FileController) AbortMultipartUpload(ctx *gin.Context) {
 func (c *FileController) DeleteFile(ctx *gin.Context) {
 	var req userreq.DeleteFileRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Error("删除文件参数错误: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "删除文件参数错误: "+err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
@@ -199,7 +199,7 @@ func (c *FileController) DeleteFile(ctx *gin.Context) {
 	}
 
 	if err := c.fileService.DeleteFile(ctx.Request.Context(), ctx.GetString("Uuid"), req.ObjectKey, req.URL); err != nil {
-		zlog.Error("删除文件失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "删除文件失败: "+err.Error())
 		resp.Error(ctx, "删除文件失败", http.StatusInternalServerError)
 		return
 	}

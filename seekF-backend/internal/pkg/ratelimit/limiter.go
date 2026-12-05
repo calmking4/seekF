@@ -53,7 +53,7 @@ func check(ctx context.Context, script, message string, keys []string, args ...a
 	defer cancel()
 	wait, err := evaluate(task, script, keys, args...)
 	if err != nil {
-		zlog.Error("执行请求限流失败: " + err.Error())
+		zlog.Error(ctx, "执行请求限流失败: "+err.Error())
 		return &Error{Message: "限流服务暂时不可用，请稍后重试", Status: http.StatusServiceUnavailable}
 	}
 	if wait > 0 {

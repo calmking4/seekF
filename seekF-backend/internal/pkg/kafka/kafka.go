@@ -52,12 +52,12 @@ func (k *KafkaService) Ping(ctx context.Context) error {
 // Init 初始化Kafka的AI评论和发现页事件的Writer/Reader。
 func (k *KafkaService) Init() {
 	if err := k.CreateTopic(); err != nil {
-		zlog.Warn("Kafka主题初始化失败，将后台重试: " + err.Error())
+		zlog.Warn(context.Background(), "Kafka主题初始化失败，将后台重试: "+err.Error())
 		go func() {
 			for {
 				time.Sleep(5 * time.Second)
 				if err := k.CreateTopic(); err != nil {
-					zlog.Warn("重试创建Kafka主题失败: " + err.Error())
+					zlog.Warn(context.Background(), "重试创建Kafka主题失败: "+err.Error())
 					continue
 				}
 				return
@@ -121,39 +121,39 @@ func (k *KafkaService) Init() {
 		StartOffset:    kafka.FirstOffset,
 	})
 
-	zlog.Info("Kafka服务初始化完成")
+	zlog.Info(context.Background(), "Kafka服务初始化完成")
 }
 
 // Close 关闭Kafka连接
 func (k *KafkaService) Close() {
 	if k.AICommentWriter != nil {
 		if err := k.AICommentWriter.Close(); err != nil {
-			zlog.Error(err.Error())
+			zlog.Error(context.Background(), err.Error())
 		}
 	}
 	if k.AICommentReader != nil {
 		if err := k.AICommentReader.Close(); err != nil {
-			zlog.Error(err.Error())
+			zlog.Error(context.Background(), err.Error())
 		}
 	}
 	if k.DiscoverWriter != nil {
 		if err := k.DiscoverWriter.Close(); err != nil {
-			zlog.Error("关闭发现页Kafka写入器失败: " + err.Error())
+			zlog.Error(context.Background(), "关闭发现页Kafka写入器失败: "+err.Error())
 		}
 	}
 	if k.DiscoverReader != nil {
 		if err := k.DiscoverReader.Close(); err != nil {
-			zlog.Error("关闭发现页Kafka读取器失败: " + err.Error())
+			zlog.Error(context.Background(), "关闭发现页Kafka读取器失败: "+err.Error())
 		}
 	}
 	if k.DiscoverFeedWriter != nil {
 		if err := k.DiscoverFeedWriter.Close(); err != nil {
-			zlog.Error("关闭发现页Kafka写入器失败: " + err.Error())
+			zlog.Error(context.Background(), "关闭发现页Kafka写入器失败: "+err.Error())
 		}
 	}
 	if k.DiscoverFeedReader != nil {
 		if err := k.DiscoverFeedReader.Close(); err != nil {
-			zlog.Error("关闭发现页Kafka读取器失败: " + err.Error())
+			zlog.Error(context.Background(), "关闭发现页Kafka读取器失败: "+err.Error())
 		}
 	}
 }

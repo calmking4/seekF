@@ -1,6 +1,7 @@
 package websocket
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -48,7 +49,7 @@ var upgrader = websocket.Upgrader{
 				return true
 			}
 		}
-		zlog.Warn("WebSocket连接被拒绝，Origin不在白名单中: " + origin)
+		zlog.Warn(r.Context(), "WebSocket连接被拒绝，Origin不在白名单中: "+origin)
 		return false
 	},
 }
@@ -59,7 +60,7 @@ func (c *Client) close() {
 }
 
 // enqueue 有界入队，慢连接关闭后由网页重连并重新查询数据库。
-func (c *Client) enqueue(message *MessageBack) bool {
+func (c *Client) enqueue(ctx context.Context, message *MessageBack) bool {
 	select {
 	case <-c.done:
 		return false
@@ -71,30 +72,31 @@ func (c *Client) enqueue(message *MessageBack) bool {
 	case c.SendBack <- message:
 		return true
 	default:
-		zlog.Warn("网页连接发送队列已满，关闭慢连接，用户=" + c.Uuid)
+		zlog.Warn(ctx, "网页连接发送队列已满，关闭慢连接，用户="+c.Uuid)
 		c.close()
 		return false
 	}
 }
 
 // sendJSON 将回复交给唯一写协程，不直接操作连接。
-func (c *Client) sendJSON(value interface{}) {
+func (c *Client) sendJSON(ctx context.Context, value interface{}) {
 	data, err := json.Marshal(value)
 	if err != nil {
-		zlog.Error("序列化私聊回复失败: " + err.Error())
+		zlog.Error(ctx, "序列化私聊回复失败: "+err.Error())
 		return
 	}
-	c.enqueue(&MessageBack{Message: data})
+	c.enqueue(ctx, &MessageBack{Message: data})
 }
 
 // sendError 将发送失败与原始消息请求编号关联。
-func (c *Client) sendError(requestId, message string) {
-	c.sendJSON(map[string]string{"type": "error", "message": message, "client_msg_id": requestId})
+func (c *Client) sendError(ctx context.Context, requestId, message string) {
+	c.sendJSON(ctx, map[string]string{"type": "error", "message": message, "client_msg_id": requestId})
 }
 
 // Read 读取网页命令，私信直接交给Service保存，不经过Kafka。
 func (c *Client) Read() {
 	defer ChatServer.SendClientToLogout(c)
+	ctx := context.Background()
 	c.Conn.SetReadLimit(constants.PrivateChatReadLimit)
 	c.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	c.Conn.SetPongHandler(func(string) error {
@@ -111,22 +113,22 @@ func (c *Client) Read() {
 			Type json.RawMessage `json:"type"`
 		}
 		if err := json.Unmarshal(data, &envelope); err != nil {
-			c.sendError("", "私信请求格式无效")
+			c.sendError(ctx, "", "私信请求格式无效")
 			continue
 		}
 		if string(envelope.Type) == `"ping"` {
 			c.lastPong.Store(time.Now().UnixNano())
 			c.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-			c.sendJSON(map[string]string{"type": "pong"})
+			c.sendJSON(ctx, map[string]string{"type": "pong"})
 			continue
 		}
 		var request userreq.ChatMessageRequest
 		if err := json.Unmarshal(data, &request); err != nil {
-			c.sendError("", "私信请求格式无效")
+			c.sendError(ctx, "", "私信请求格式无效")
 			continue
 		}
 		if request.SendId != "" && request.SendId != c.Uuid {
-			c.sendError(request.ClientMessageId, "不能以其他用户身份发送私信")
+			c.sendError(ctx, request.ClientMessageId, "不能以其他用户身份发送私信")
 			continue
 		}
 		ChatServer.handlePrivateMessage(c, request)
@@ -158,7 +160,7 @@ func NewClientInit(ctx *gin.Context, clientId string) error {
 	middlewares.MarkWebSocketUpgrade(ctx)
 	client := &Client{Conn: conn, Uuid: clientId, SendBack: make(chan *MessageBack, constants.CHANNEL_SIZE), done: make(chan struct{})}
 	client.lastPong.Store(time.Now().UnixNano())
-	ChatServer.SendClientToLogin(client)
+	ChatServer.SendClientToLogin(ctx.Request.Context(), client)
 	go client.Read()
 	go client.Write()
 	return nil

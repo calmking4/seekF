@@ -44,7 +44,7 @@ func InitModelPool(ctx context.Context) error {
 			initErrors = append(initErrors, fmt.Errorf("初始化deepseek模型失败: %w", err))
 		} else {
 			pool.DeepSeek = ds
-			zlog.Info("deepseek模型初始化成功")
+			zlog.Info(ctx, "deepseek模型初始化成功")
 		}
 	}
 
@@ -58,7 +58,7 @@ func InitModelPool(ctx context.Context) error {
 			initErrors = append(initErrors, fmt.Errorf("初始化qwen模型失败: %w", err))
 		} else {
 			pool.Qwen = qw
-			zlog.Info("qwen模型初始化成功")
+			zlog.Info(ctx, "qwen模型初始化成功")
 		}
 	}
 
@@ -72,7 +72,7 @@ func InitModelPool(ctx context.Context) error {
 			initErrors = append(initErrors, fmt.Errorf("初始化glm模型失败: %w", err))
 		} else {
 			pool.GLM = gm
-			zlog.Info("glm模型初始化成功")
+			zlog.Info(ctx, "glm模型初始化成功")
 		}
 	}
 
@@ -86,7 +86,7 @@ func InitModelPool(ctx context.Context) error {
 			initErrors = append(initErrors, fmt.Errorf("初始化glm-4.6v模型失败: %w", err))
 		} else {
 			pool.GLM4V = g4v
-			zlog.Info("glm-4.6v模型初始化成功")
+			zlog.Info(ctx, "glm-4.6v模型初始化成功")
 		}
 	}
 
@@ -100,12 +100,12 @@ func InitModelPool(ctx context.Context) error {
 			initErrors = append(initErrors, fmt.Errorf("初始化qwen-local模型失败: %w", err))
 		} else {
 			pool.QwenLocal = ql
-			zlog.Info("qwen-local模型初始化成功")
+			zlog.Info(ctx, "qwen-local模型初始化成功")
 		}
 	}
 
 	modelPool = pool
-	zlog.Info("模型池初始化完成")
+	zlog.Info(ctx, "模型池初始化完成")
 	return errors.Join(initErrors...)
 }
 

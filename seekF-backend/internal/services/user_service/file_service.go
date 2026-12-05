@@ -123,7 +123,7 @@ func (s *FileServiceImpl) InitMultipartUpload(ctx context.Context, userId string
 	asset := &models.FileAsset{UserId: userId, URL: result.URL, ObjectKey: result.ObjectKey, UploadId: result.UploadId, Category: string(category), Size: req.FileSize, ContentType: req.ContentType}
 	if err := userdao.NewFileDAO(db.GormDB.WithContext(ctx)).CreateAsset(ctx, asset); err != nil {
 		if cleanup := oss.MultipartAbort(context.Background(), result.ObjectKey, result.UploadId); cleanup != nil {
-			zlog.Error("取消登记失败的分片任务失败: " + cleanup.Error())
+			zlog.Error(ctx, "取消登记失败的分片任务失败: "+cleanup.Error())
 		}
 		return nil, fmt.Errorf("登记上传任务失败: %w", err)
 	}
@@ -378,7 +378,7 @@ func cleanupDiscoverAssets(ctx context.Context) {
 		}
 		assets, err := userdao.NewFileDAO(db.GormDB.WithContext(ctx)).ListExpiredAssets(ctx, before, afterId, 100)
 		if err != nil {
-			zlog.Error("查询过期发现页资源失败: " + err.Error())
+			zlog.Error(ctx, "查询过期发现页资源失败: "+err.Error())
 			return
 		}
 		if len(assets) == 0 {
@@ -391,7 +391,7 @@ func cleanupDiscoverAssets(ctx context.Context) {
 			err := deleteDiscoverAsset(task, asset.UserId, asset.URL, true)
 			cancel()
 			if err != nil {
-				zlog.Warn("清理发现页资源失败，资源=" + asset.ObjectKey + ": " + err.Error())
+				zlog.Warn(ctx, "清理发现页资源失败，资源="+asset.ObjectKey+": "+err.Error())
 			}
 		}
 	}

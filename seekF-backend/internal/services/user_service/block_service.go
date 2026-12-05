@@ -98,7 +98,7 @@ func canViewUnblockedDiscoverPost(ctx context.Context, database *gorm.DB, post *
 	}
 	blocked, blockedBy, err := userdao.NewBlockDAO(database).Status(ctx, userId, post.UserId)
 	if err != nil {
-		zlog.Error("查询帖子拉黑权限失败，用户=" + userId + "，作者=" + post.UserId + ": " + err.Error())
+		zlog.Error(ctx, "查询帖子拉黑权限失败，用户="+userId+"，作者="+post.UserId+": "+err.Error())
 		return false
 	}
 	return !blocked && !blockedBy

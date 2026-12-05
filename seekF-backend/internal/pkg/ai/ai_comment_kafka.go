@@ -51,10 +51,10 @@ func InitAICommentConsumer(discoverDAO userdao.DiscoverDAO, userInfoDAO userdao.
 }
 
 // SendAICommentTask 发送AI评论任务到Kafka
-func SendAICommentTask(payload AICommentPayload) {
+func SendAICommentTask(ctx context.Context, payload AICommentPayload) {
 	data, err := json.Marshal(payload)
 	if err != nil {
-		zlog.Error("序列化AI评论负载失败: " + err.Error())
+		zlog.Error(ctx, "序列化AI评论负载失败: "+err.Error())
 		return
 	}
 
@@ -62,16 +62,16 @@ func SendAICommentTask(payload AICommentPayload) {
 		Value: data,
 	})
 	if err != nil {
-		zlog.Error("发送AI评论任务到Kafka失败: " + err.Error())
+		zlog.Error(ctx, "发送AI评论任务到Kafka失败: "+err.Error())
 	} else {
-		zlog.Info("AI评论任务已发送到Kafka，帖子: " + payload.PostUuid)
+		zlog.Info(ctx, "AI评论任务已发送到Kafka，帖子: "+payload.PostUuid)
 	}
 }
 
 // StartAICommentConsumer 启动AI评论消费者
 func StartAICommentConsumer() {
 	if aiCommentCons == nil {
-		zlog.Error("AI评论消费者未初始化，请先调用InitAICommentConsumer")
+		zlog.Error(context.Background(), "AI评论消费者未初始化，请先调用InitAICommentConsumer")
 		return
 	}
 
@@ -87,11 +87,11 @@ func (c *aiCommentConsumer) runCommentPool() {
 func (c *aiCommentConsumer) processCommentMessage(message kafka.Message) {
 	var payload AICommentPayload
 	if err := json.Unmarshal(message.Value, &payload); err != nil {
-		zlog.Error("反序列化AI评论负载失败: " + err.Error())
+		zlog.Error(context.Background(), "反序列化AI评论负载失败: "+err.Error())
 		return
 	}
 	if payload.PostUuid == "" || strings.TrimSpace(payload.Content) == "" {
-		zlog.Error("AI评论任务缺少帖子标识或提问内容")
+		zlog.Error(context.Background(), "AI评论任务缺少帖子标识或提问内容")
 		return
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d", message.Topic, message.Partition, message.Offset)))
@@ -101,7 +101,7 @@ func (c *aiCommentConsumer) processCommentMessage(message kafka.Message) {
 		if err := c.processAIComment(payload, commentUUID); err == nil {
 			return
 		} else {
-			zlog.Error(fmt.Sprintf("处理AI评论任务失败，帖子=%s，评论=%s: %s", payload.PostUuid, commentUUID, err.Error()))
+			zlog.Error(context.Background(), fmt.Sprintf("处理AI评论任务失败，帖子=%s，评论=%s: %s", payload.PostUuid, commentUUID, err.Error()))
 			time.Sleep(delay)
 			if delay < 30*time.Second {
 				delay *= 2
@@ -155,7 +155,7 @@ func (c *aiCommentConsumer) processAIComment(payload AICommentPayload, commentUU
 			if strings.HasPrefix(key, "discover/images/") && imageURL == oss.FileURL(key) {
 				imageURL, err = oss.SignResourceURL(ctx, key)
 				if err != nil {
-					zlog.Error("AI评论: 准备图片失败，帖子=" + payload.PostUuid + ": " + err.Error())
+					zlog.Error(ctx, "AI评论: 准备图片失败，帖子="+payload.PostUuid+": "+err.Error())
 					return err
 				}
 			}
@@ -190,7 +190,7 @@ func (c *aiCommentConsumer) processAIComment(payload AICommentPayload, commentUU
 	// 6. 调用glm-4v多模态模型（非流式）
 	chatModel := GetModelPool().GetModel("glm-4v")
 	if chatModel == nil {
-		zlog.Error("AI评论: glm-4v模型不可用")
+		zlog.Error(ctx, "AI评论: glm-4v模型不可用")
 		return fmt.Errorf("AI评论处理失败，帖子=%s", payload.PostUuid)
 	}
 
@@ -214,13 +214,13 @@ func (c *aiCommentConsumer) processAIComment(payload AICommentPayload, commentUU
 		return fmt.Errorf("生成AI评论失败，帖子=%s: %w", payload.PostUuid, err)
 	}
 	if result == nil {
-		zlog.Error("AI评论: 未返回生成结果，帖子=" + payload.PostUuid)
+		zlog.Error(ctx, "AI评论: 未返回生成结果，帖子="+payload.PostUuid)
 		return fmt.Errorf("AI评论处理失败，帖子=%s", payload.PostUuid)
 	}
 
 	aiReply := strings.TrimSpace(result.Content)
 	if aiReply == "" {
-		zlog.Error("AI评论: 空回复")
+		zlog.Error(ctx, "AI评论: 空回复")
 		return fmt.Errorf("AI评论处理失败，帖子=%s", payload.PostUuid)
 	}
 
@@ -258,7 +258,7 @@ func (c *aiCommentConsumer) processAIComment(payload AICommentPayload, commentUU
 		}
 
 		if err := txDiscoverDAO.CreateComment(ctx, comment); err != nil {
-			zlog.Error("AI评论: 保存评论失败: " + err.Error())
+			zlog.Error(ctx, "AI评论: 保存评论失败: "+err.Error())
 			return err
 		}
 
@@ -268,7 +268,7 @@ func (c *aiCommentConsumer) processAIComment(payload AICommentPayload, commentUU
 		return fmt.Errorf("保存AI评论失败，帖子=%s: %w", payload.PostUuid, err)
 	}
 	if comment.Id != 0 {
-		zlog.Info(fmt.Sprintf("AI评论已保存，帖子: %s, 评论: %s", payload.PostUuid, commentUUID))
+		zlog.Info(ctx, fmt.Sprintf("AI评论已保存，帖子: %s, 评论: %s", payload.PostUuid, commentUUID))
 	}
 	return nil
 }

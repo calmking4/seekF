@@ -93,7 +93,7 @@ func (s *DiscoverProfileServiceImpl) SearchPosts(ctx context.Context, userId, ke
 				}
 			}
 			if searchErr != nil && ctx.Err() == nil {
-				zlog.Warn("全文搜索降级为数据库查询: " + searchErr.Error())
+				zlog.Warn(ctx, "全文搜索降级为数据库查询: "+searchErr.Error())
 			}
 		}
 	}

@@ -51,7 +51,7 @@ func (a *AdminController) Login(c *gin.Context) {
 	}
 	if result.User.IsAdmin != 1 || result.User.Status != 0 {
 		if err := a.auth.Logout(result.Token); err != nil {
-			zlog.Error("清理非管理员登录会话失败: " + err.Error())
+			zlog.Error(c.Request.Context(), "清理非管理员登录会话失败: "+err.Error())
 		}
 		resp.Error(c, "此账号无管理端访问权限", 403)
 		return
@@ -82,7 +82,7 @@ func (a *AdminController) RequireAdmin() gin.HandlerFunc {
 				uuid = claims.UUID
 			}
 		} else {
-			session, sessionErr := auth.GetSession(token)
+			session, sessionErr := auth.GetSession(c.Request.Context(), token)
 			if sessionErr == nil && session != nil {
 				uuid = session.UUID
 			}
@@ -101,7 +101,7 @@ func (a *AdminController) RequireAdmin() gin.HandlerFunc {
 				a.setCookie(c, "", -1)
 				resp.Error(c, "管理员账号不存在或已删除", 403)
 			} else {
-				zlog.Error("管理员身份校验失败，管理员=" + uuid + ": " + findErr.Error())
+				zlog.Error(c.Request.Context(), "管理员身份校验失败，管理员="+uuid+": "+findErr.Error())
 				resp.Error(c, "身份校验服务暂时不可用", 503)
 			}
 			c.Abort()
@@ -128,7 +128,7 @@ func (a *AdminController) Me(c *gin.Context) {
 func (a *AdminController) Logout(c *gin.Context) {
 	if token, err := c.Cookie("admin_token"); err == nil && token != "" {
 		if err := a.auth.Logout(token); err != nil {
-			zlog.Error("管理员退出登录失败: " + err.Error())
+			zlog.Error(c.Request.Context(), "管理员退出登录失败: "+err.Error())
 			resp.Error(c, "退出登录失败，请重试", 500)
 			return
 		}
@@ -143,7 +143,7 @@ func (a *AdminController) Overview(c *gin.Context) {
 	defer cancel()
 	data, err := a.service.Overview(ctx)
 	if err != nil {
-		zlog.Error("查询管理概览失败，管理员=" + c.MustGet("admin_identity").(adminresp.Identity).UUID + ": " + err.Error())
+		zlog.Error(c.Request.Context(), "查询管理概览失败，管理员="+c.MustGet("admin_identity").(adminresp.Identity).UUID+": "+err.Error())
 		resp.Error(c, "概览数据暂时不可用，请重试", 503)
 		return
 	}

@@ -128,7 +128,7 @@ func (s *FollowServiceImpl) ToggleFollow(ctx context.Context, userId, followUser
 	cacheCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), constants.DiscoverInboxReadTimeout)
 	defer cancel()
 	if err := invalidateDiscoverInbox(cacheCtx, userId, uuid.NewString()); err != nil {
-		zlog.Warn("关注关系已更新但收件箱失效失败，userId=" + userId + ": " + err.Error())
+		zlog.Warn(ctx, "关注关系已更新但收件箱失效失败，userId="+userId+": "+err.Error())
 	}
 	return followed, nil
 }

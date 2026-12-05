@@ -1,6 +1,7 @@
 package sms
 
 import (
+	"context"
 	"fmt"
 	"seekF-backend/internal/configs"
 	zlog "seekF-backend/internal/pkg/zlog"
@@ -13,7 +14,7 @@ import (
 )
 
 // CreateClient 创建阿里云短信客户端
-func CreateClient() (*dysmsapi20170525.Client, error) {
+func CreateClient(ctx context.Context) (*dysmsapi20170525.Client, error) {
 	// 获取配置
 	cfg := configs.GetConfig()
 
@@ -25,7 +26,7 @@ func CreateClient() (*dysmsapi20170525.Client, error) {
 
 	cred, err := credential.NewCredential(credConfig)
 	if err != nil {
-		zlog.Info("创建凭据失败: " + err.Error())
+		zlog.Info(ctx, "创建凭据失败: "+err.Error())
 		return nil, err
 	}
 
@@ -36,7 +37,7 @@ func CreateClient() (*dysmsapi20170525.Client, error) {
 
 	client, err := dysmsapi20170525.NewClient(config)
 	if err != nil {
-		zlog.Info("创建短信客户端失败: " + err.Error())
+		zlog.Info(ctx, "创建短信客户端失败: "+err.Error())
 		return nil, err
 	}
 
@@ -46,9 +47,9 @@ func CreateClient() (*dysmsapi20170525.Client, error) {
 // SendSMS 发送短信
 // telephone: 手机号
 // code: 验证码
-func SendSMSCode(telephone, code string) error {
+func SendSMSCode(ctx context.Context, telephone, code string) error {
 	// 创建客户端
-	client, err := CreateClient()
+	client, err := CreateClient(ctx)
 	if err != nil {
 		return err
 	}
@@ -67,16 +68,16 @@ func SendSMSCode(telephone, code string) error {
 	// 发送短信
 	resp, err := client.SendSmsWithOptions(req, &util.RuntimeOptions{})
 	if err != nil {
-		zlog.Info("发送短信失败: " + err.Error())
+		zlog.Info(ctx, "发送短信失败: "+err.Error())
 		return err
 	}
 
 	// 检查发送结果
 	if resp.Body.Code != nil && *resp.Body.Code != "OK" {
-		zlog.Info("发送短信失败: " + *resp.Body.Code + ", " + *resp.Body.Message)
+		zlog.Info(ctx, "发送短信失败: "+*resp.Body.Code+", "+*resp.Body.Message)
 		return fmt.Errorf("发送短信失败: %s, %s", *resp.Body.Code, *resp.Body.Message)
 	}
 
-	zlog.Info("发送短信成功，RequestId: " + *resp.Body.RequestId)
+	zlog.Info(ctx, "发送短信成功，RequestId: "+*resp.Body.RequestId)
 	return nil
 }

@@ -46,7 +46,7 @@ func (c *BlockController) Status(ctx *gin.Context) {
 	}
 	blocked, by, err := c.service.Status(ctx.Request.Context(), ctx.GetString("Uuid"), input.Target)
 	if err != nil {
-		zlog.Error("查询拉黑状态失败，用户=" + ctx.GetString("Uuid") + ": " + err.Error())
+		zlog.Error(ctx.Request.Context(), "查询拉黑状态失败，用户="+ctx.GetString("Uuid")+": "+err.Error())
 		resp.Error(ctx, "查询拉黑状态失败", http.StatusInternalServerError)
 		return
 	}
@@ -65,7 +65,7 @@ func (c *BlockController) List(ctx *gin.Context) {
 	}
 	rows, total, err := c.service.List(ctx.Request.Context(), ctx.GetString("Uuid"), input.Page, input.PageSize)
 	if err != nil {
-		zlog.Error("查询黑名单失败，用户=" + ctx.GetString("Uuid") + ": " + err.Error())
+		zlog.Error(ctx.Request.Context(), "查询黑名单失败，用户="+ctx.GetString("Uuid")+": "+err.Error())
 		resp.Error(ctx, "查询黑名单失败", http.StatusInternalServerError)
 		return
 	}

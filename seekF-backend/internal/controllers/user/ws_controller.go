@@ -23,7 +23,7 @@ func NewWsController() *WsController {
 func (c *WsController) WsLogin(ctx *gin.Context) {
 	clientId := ctx.Query("client_id")
 	if clientId == "" {
-		zlog.Error("clientId获取失败")
+		zlog.Error(ctx.Request.Context(), "clientId获取失败")
 		resp.Error(ctx, "clientId获取失败", http.StatusBadRequest)
 		return
 	}
@@ -33,7 +33,7 @@ func (c *WsController) WsLogin(ctx *gin.Context) {
 		return
 	}
 	if err := websocket.NewClientInit(ctx, clientId); err != nil {
-		zlog.Error("WebSocket连接失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "WebSocket连接失败: "+err.Error())
 		resp.Error(ctx, "WebSocket连接失败", http.StatusInternalServerError)
 		return
 	}
@@ -49,7 +49,7 @@ func (c *WsController) WsLogout(ctx *gin.Context) {
 	}
 
 	if err := websocket.ClientLogout(userUuid.(string)); err != nil {
-		zlog.Error("WebSocket登出失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "WebSocket登出失败: "+err.Error())
 		resp.Error(ctx, "WebSocket登出失败", http.StatusInternalServerError)
 		return
 	}

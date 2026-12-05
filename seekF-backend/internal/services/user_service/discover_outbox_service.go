@@ -104,7 +104,7 @@ func (s *discoverEventConsumer) PublishDue(ctx context.Context) error {
 			return ctx.Err()
 		}
 		if err := s.publishEvent(ctx, event.Id); err != nil {
-			zlog.Warn(fmt.Sprintf("投递发现页事件失败，eventId=%d，postUuid=%s: %s", event.Id, event.PostUuid, err.Error()))
+			zlog.Warn(ctx, fmt.Sprintf("投递发现页事件失败，eventId=%d，postUuid=%s: %s", event.Id, event.PostUuid, err.Error()))
 		}
 	}
 	return nil
@@ -232,7 +232,7 @@ func waitDiscoverRetry(ctx context.Context, delay time.Duration) bool {
 // consume 处理成功后才提交位点，失败持续重试当前消息，不越过未处理的消息。
 func (s *discoverEventConsumer) consume(ctx context.Context) {
 	if s.reader == nil {
-		zlog.Error("发现页Kafka消费者未初始化")
+		zlog.Error(ctx, "发现页Kafka消费者未初始化")
 		return
 	}
 	for ctx.Err() == nil {
@@ -241,7 +241,7 @@ func (s *discoverEventConsumer) consume(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			zlog.Warn("读取发现页Kafka事件失败: " + err.Error())
+			zlog.Warn(ctx, "读取发现页Kafka事件失败: "+err.Error())
 			if !waitDiscoverRetry(ctx, time.Second) {
 				return
 			}
@@ -250,7 +250,7 @@ func (s *discoverEventConsumer) consume(ctx context.Context) {
 		var payload discoverEventMessage
 		invalid := json.Unmarshal(message.Value, &payload) != nil || payload.EventId <= 0
 		if invalid {
-			zlog.Error(fmt.Sprintf("发现页Kafka消息格式错误，partition=%d，offset=%d", message.Partition, message.Offset))
+			zlog.Error(ctx, fmt.Sprintf("发现页Kafka消息格式错误，partition=%d，offset=%d", message.Partition, message.Offset))
 		}
 		for attempt := 1; !invalid && ctx.Err() == nil; attempt++ {
 			err = s.ProcessEvent(ctx, payload.EventId)
@@ -258,10 +258,10 @@ func (s *discoverEventConsumer) consume(ctx context.Context) {
 				break
 			}
 			if errors.Is(err, ErrDiscoverEventInvalid) {
-				zlog.Error(err.Error())
+				zlog.Error(ctx, err.Error())
 				break
 			}
-			zlog.Warn("消费发现页事件失败，eventId=" + strconv.FormatInt(payload.EventId, 10) + ": " + err.Error())
+			zlog.Warn(ctx, "消费发现页事件失败，eventId="+strconv.FormatInt(payload.EventId, 10)+": "+err.Error())
 			if !waitDiscoverRetry(ctx, discoverRetryDelay(attempt)) {
 				return
 			}
@@ -273,7 +273,7 @@ func (s *discoverEventConsumer) consume(ctx context.Context) {
 			if err := s.reader.CommitMessages(ctx, message); err == nil {
 				break
 			} else {
-				zlog.Warn("提交发现页Kafka位点失败: " + err.Error())
+				zlog.Warn(ctx, "提交发现页Kafka位点失败: "+err.Error())
 			}
 			if !waitDiscoverRetry(ctx, time.Second) {
 				return
@@ -285,7 +285,7 @@ func (s *discoverEventConsumer) consume(ctx context.Context) {
 // StartDiscoverPublisher 启动发现页Outbox后台投递器。
 func StartDiscoverPublisher() {
 	if discoverCons == nil {
-		zlog.Error("发现页事件消费者未初始化，请先调用InitDiscoverConsumer")
+		zlog.Error(context.Background(), "发现页事件消费者未初始化，请先调用InitDiscoverConsumer")
 		return
 	}
 	s := discoverCons
@@ -293,7 +293,7 @@ func StartDiscoverPublisher() {
 	go func() {
 		for ctx.Err() == nil {
 			if err := s.PublishDue(ctx); err != nil {
-				zlog.Warn(err.Error())
+				zlog.Warn(ctx, err.Error())
 			}
 			if !waitDiscoverRetry(ctx, time.Second) {
 				return
@@ -305,7 +305,7 @@ func StartDiscoverPublisher() {
 // StartDiscoverConsumer 启动发现页Kafka消费者，处理完成后提交位点。
 func StartDiscoverConsumer() {
 	if discoverCons == nil {
-		zlog.Error("发现页事件消费者未初始化，请先调用InitDiscoverConsumer")
+		zlog.Error(context.Background(), "发现页事件消费者未初始化，请先调用InitDiscoverConsumer")
 		return
 	}
 	go discoverCons.consume(context.Background())

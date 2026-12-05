@@ -1,6 +1,7 @@
 package email
 
 import (
+	"context"
 	"fmt"
 	"seekF-backend/internal/configs"
 	"seekF-backend/internal/pkg/zlog"
@@ -11,7 +12,7 @@ import (
 // SendVerifyCodeEmail 发送验证码邮件
 // toEmail: 收件人邮箱
 // code: 6位验证码
-func SendVerifyCodeEmail(toEmail, code string) error {
+func SendVerifyCodeEmail(ctx context.Context, toEmail, code string) error {
 	cfg := configs.GetConfig()
 
 	// 构建邮件内容
@@ -47,10 +48,10 @@ func SendVerifyCodeEmail(toEmail, code string) error {
 
 	// 发送邮件
 	if err := d.DialAndSend(m); err != nil {
-		zlog.Error("发送验证码邮件失败: " + err.Error())
+		zlog.Error(ctx, "发送验证码邮件失败: "+err.Error())
 		return fmt.Errorf("发送验证码邮件失败：%v", err)
 	}
 
-	zlog.Info("验证码邮件发送成功: " + toEmail)
+	zlog.Info(ctx, "验证码邮件发送成功: "+toEmail)
 	return nil
 }

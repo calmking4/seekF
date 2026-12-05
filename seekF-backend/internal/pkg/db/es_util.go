@@ -49,7 +49,7 @@ func InitES(ctx context.Context) error {
 	if err := EnsureSearchIndex(ctx); err != nil {
 		return fmt.Errorf("准备ES搜索索引失败: %w", err)
 	}
-	zlog.Info("ES初始化完成")
+	zlog.Info(ctx, "ES初始化完成")
 	return nil
 }
 

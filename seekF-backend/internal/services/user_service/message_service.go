@@ -62,14 +62,14 @@ func (s *MessageServiceImpl) GetUserMessageList(ctx context.Context, userOneId s
 	// 获取消息总数
 	total, err := s.messageDAO.CountMessagesBetweenUsers(ctx, userOneId, userTwoId)
 	if err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx, err.Error())
 		return nil, 0, fmt.Errorf("系统错误")
 	}
 
 	// 从数据库获取消息列表（倒序）
 	messageList, err := s.messageDAO.GetMessagesBetweenUsers(ctx, userOneId, userTwoId, pageSize, offset, beforeMessageId...)
 	if err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx, err.Error())
 		return nil, 0, fmt.Errorf("系统错误")
 	}
 

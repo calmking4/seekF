@@ -194,7 +194,7 @@ func (c *DiscoverController) SearchPosts(ctx *gin.Context) {
 
 	posts, total, err := c.discoverProfileService.SearchPosts(ctx.Request.Context(), userId, req.Keyword, req.Page, req.PageSize)
 	if err != nil {
-		zlog.Error("搜索帖子失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "搜索帖子失败: "+err.Error())
 		respondDiscoverError(ctx, err)
 		return
 	}
@@ -1027,7 +1027,7 @@ func (c *DiscoverController) CreatorAnalytics(ctx *gin.Context) {
 	}
 	result, err := c.discoverAnalyticsService.GetCreatorAnalytics(ctx.Request.Context(), ctx.GetString("Uuid"), req)
 	if err != nil {
-		zlog.Error("查询创作者数据失败，用户=" + ctx.GetString("Uuid") + ": " + err.Error())
+		zlog.Error(ctx.Request.Context(), "查询创作者数据失败，用户="+ctx.GetString("Uuid")+": "+err.Error())
 		resp.Error(ctx, "读取数据中心失败，请稍后重试", http.StatusInternalServerError)
 		return
 	}

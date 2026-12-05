@@ -64,7 +64,7 @@ func ensureIndex(ctx context.Context, indexName, mapping string) error {
 		return fmt.Errorf("创建索引 %s 返回错误: %v", indexName, errResp)
 	}
 
-	zlog.Info("已创建ES索引: " + indexName)
+	zlog.Info(ctx, "已创建ES索引: "+indexName)
 	return nil
 }
 

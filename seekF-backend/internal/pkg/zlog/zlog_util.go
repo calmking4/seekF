@@ -1,6 +1,7 @@
 package zlog
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	rotatelogs "github.com/lestrrat-go/file-rotatelogs"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -98,52 +100,52 @@ func getSlowSQLLogWriter(logDir string, conf *configs.Config) (writeSyncer zapco
 	return zapcore.AddSync(writer)
 }
 
-// getCallerInfoForLog 获得调用方的日志信息，包括函数名，文件名，行号
-func getCallerInfoForLog() (callerFields []zap.Field) {
+// logFields 为日志补充有效的链路标识和调用位置。
+func logFields(ctx context.Context, fields []zap.Field) []zap.Field {
+	fields = fields[:len(fields):len(fields)]
+	if span := trace.SpanContextFromContext(ctx); span.IsValid() {
+		fields = append(fields,
+			zap.String("trace_id", span.TraceID().String()),
+			zap.String("span_id", span.SpanID().String()),
+		)
+	}
+
 	pc, file, line, ok := runtime.Caller(2) // 回溯两层，拿到写日志的调用方的函数信息
 	if !ok {
-		return
+		return fields
 	}
 	funcName := runtime.FuncForPC(pc).Name()
 	funcName = path.Base(funcName) // Base函数返回路径的最后一个元素，只保留函数名
 
-	callerFields = append(callerFields, zap.String("func", funcName), zap.String("file", file), zap.Int("line", line))
-	return
+	return append(fields, zap.String("func", funcName), zap.String("file", file), zap.Int("line", line))
 }
 
-func Info(message string, fields ...zap.Field) {
-	callerFields := getCallerInfoForLog()
-	fields = append(fields, callerFields...)
-	logger.Info(message, fields...)
+// Info 记录业务信息。
+func Info(ctx context.Context, message string, fields ...zap.Field) {
+	logger.Info(message, logFields(ctx, fields)...)
 }
 
-func Warn(message string, fields ...zap.Field) {
-	callerFields := getCallerInfoForLog()
-	fields = append(fields, callerFields...)
-	logger.Warn(message, fields...)
+// Warn 记录需要关注的异常和降级。
+func Warn(ctx context.Context, message string, fields ...zap.Field) {
+	logger.Warn(message, logFields(ctx, fields)...)
 }
 
-func Error(message string, fields ...zap.Field) {
-	callerFields := getCallerInfoForLog()
-	fields = append(fields, callerFields...)
-	logger.Error(message, fields...)
+// Error 记录操作失败。
+func Error(ctx context.Context, message string, fields ...zap.Field) {
+	logger.Error(message, logFields(ctx, fields)...)
 }
 
-func Fatal(message string, fields ...zap.Field) {
-	callerFields := getCallerInfoForLog()
-	fields = append(fields, callerFields...)
-	logger.Fatal(message, fields...)
+// Fatal 记录致命错误并退出进程。
+func Fatal(ctx context.Context, message string, fields ...zap.Field) {
+	logger.Fatal(message, logFields(ctx, fields)...)
 }
 
-func Debug(message string, fields ...zap.Field) {
-	callerFields := getCallerInfoForLog()
-	fields = append(fields, callerFields...)
-	logger.Debug(message, fields...)
+// Debug 记录调试信息。
+func Debug(ctx context.Context, message string, fields ...zap.Field) {
+	logger.Debug(message, logFields(ctx, fields)...)
 }
 
 // SlowSQL 记录慢SQL日志，输出到 slowsql.日期.log
-func SlowSQL(message string, fields ...zap.Field) {
-	callerFields := getCallerInfoForLog()
-	fields = append(fields, callerFields...)
-	slowSQLLogger.Info(message, fields...)
+func SlowSQL(ctx context.Context, message string, fields ...zap.Field) {
+	slowSQLLogger.Info(message, logFields(ctx, fields)...)
 }

@@ -144,7 +144,7 @@ func NewDiscoverPostService(
 	}
 	s.viewTasks = workerpool.NewQueue(constants.DiscoverViewWorkers, constants.DiscoverViewQueueSize, constants.DiscoverViewTimeout, func(ctx context.Context, postID int64) {
 		if err := userdao.NewDiscoverDAO(db.GormDB.WithContext(ctx)).IncrementViewCount(ctx, postID); err != nil {
-			zlog.Error(fmt.Sprintf("增加帖子浏览量失败，帖子ID=%d: %s", postID, err.Error()))
+			zlog.Error(ctx, fmt.Sprintf("增加帖子浏览量失败，帖子ID=%d: %s", postID, err.Error()))
 		}
 	})
 	return s
@@ -390,7 +390,7 @@ func (s *DiscoverPostServiceImpl) SuggestDiscoverCreation(ctx context.Context, u
 		{Role: schema.User, UserInputMultiContent: parts},
 	}, openai.WithExtraFields(map[string]any{"thinking": map[string]any{"type": "disabled"}}))
 	if err != nil {
-		zlog.Warn("生成图片创作建议失败，userId=" + userId + ": " + err.Error())
+		zlog.Warn(ctx, "生成图片创作建议失败，userId="+userId+": "+err.Error())
 		return nil, fmt.Errorf("生成创作建议失败，请稍后重试")
 	}
 	if result == nil {

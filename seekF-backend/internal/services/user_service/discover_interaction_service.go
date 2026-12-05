@@ -352,7 +352,7 @@ func (s *DiscoverInteractionServiceImpl) AddAIComment(ctx context.Context, userI
 	}
 
 	// 3. 发送Kafka任务
-	aipkg.SendAICommentTask(aipkg.AICommentPayload{
+	aipkg.SendAICommentTask(ctx, aipkg.AICommentPayload{
 		RequestUserID:  userId,
 		PostUuid:       postUuid,
 		Content:        aiQuestion,

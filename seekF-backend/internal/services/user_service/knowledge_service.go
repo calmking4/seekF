@@ -133,7 +133,7 @@ func (s *KnowledgeServiceImpl) AddDocument(ctx context.Context, userId, fileName
 
 	err = s.knowledgeDAO.Create(ctx, doc)
 	if err != nil {
-		zlog.Error("保存知识库记录失败: " + err.Error())
+		zlog.Error(ctx, "保存知识库记录失败: "+err.Error())
 		return nil, fmt.Errorf("保存记录失败")
 	}
 
@@ -191,13 +191,13 @@ func (s *KnowledgeServiceImpl) RemoveDocument(ctx context.Context, userId, uuid 
 	// 1. 删除向量数据
 	err = ragInst.DeleteChunks(ctx, collectionName, uuid)
 	if err != nil {
-		zlog.Error("从向量数据库删除数据失败: " + err.Error())
+		zlog.Error(ctx, "从向量数据库删除数据失败: "+err.Error())
 	}
 
 	// 2. 删除分块文本
 	err = s.knowledgeChunkDAO.DeleteByDocUUID(ctx, uuid)
 	if err != nil {
-		zlog.Error("从MySQL删除分块数据失败: " + err.Error())
+		zlog.Error(ctx, "从MySQL删除分块数据失败: "+err.Error())
 	}
 
 	// 3. 删除文档记录
@@ -267,7 +267,7 @@ func (s *KnowledgeServiceImpl) Search(ctx context.Context, userId, query string,
 		key := fmt.Sprintf("%s:%d", vr.DocUUID, vr.ChunkIdx)
 		text, ok := chunkTexts[key]
 		if !ok {
-			zlog.Warn("未找到分块文本: " + key)
+			zlog.Warn(ctx, "未找到分块文本: "+key)
 			continue
 		}
 		results = append(results, SearchResult{

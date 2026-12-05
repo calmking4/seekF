@@ -46,7 +46,7 @@ func (c *FollowController) ToggleFollow(ctx *gin.Context) {
 
 	isFollowed, err := c.followService.ToggleFollow(ctx.Request.Context(), userId, req.FollowUserId)
 	if err != nil {
-		zlog.Error("关注操作失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "关注操作失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -80,7 +80,7 @@ func (c *FollowController) GetFollowCounts(ctx *gin.Context) {
 
 	following, followers, err := c.followService.GetFollowCounts(ctx.Request.Context(), req.UserId)
 	if err != nil {
-		zlog.Error("获取关注粉丝数失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "获取关注粉丝数失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -123,7 +123,7 @@ func (c *FollowController) ListFollowing(ctx *gin.Context) {
 
 	users, total, err := c.followService.ListFollowing(ctx.Request.Context(), req.UserId, req.Page, req.PageSize)
 	if err != nil {
-		zlog.Error("获取关注列表失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "获取关注列表失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -169,7 +169,7 @@ func (c *FollowController) ListFollowers(ctx *gin.Context) {
 
 	users, total, err := c.followService.ListFollowers(ctx.Request.Context(), req.UserId, req.Page, req.PageSize)
 	if err != nil {
-		zlog.Error("获取粉丝列表失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "获取粉丝列表失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}

@@ -62,7 +62,7 @@ type AuthService interface {
 	Register(ctx context.Context, req *RegisterRequest) error
 	Login(ctx context.Context, req *LoginRequest) (*LoginRespond, error)
 	Logout(tokenString string) error
-	SendVerifyCode(telephone, email string) error
+	SendVerifyCode(ctx context.Context, telephone, email string) error
 	LoginByCode(ctx context.Context, telephone, email, code string) (*LoginRespond, error)
 	// 生成GitHub授权地址及需要写入浏览器的临时状态。
 	GithubAuthURL(ctx context.Context) (authURL, state string, err error)
@@ -101,7 +101,7 @@ func (s *AuthServiceImpl) Register(ctx context.Context, req *RegisterRequest) er
 		verifyKey = fmt.Sprintf("verify_code:%s", req.Telephone)
 	}
 
-	storedCode, err := redis.GetKey(verifyKey)
+	storedCode, err := redis.GetKey(ctx, verifyKey)
 	if err != nil {
 		return fmt.Errorf("获取验证码失败：%v", err)
 	}
@@ -234,7 +234,7 @@ func (s *AuthServiceImpl) Logout(tokenString string) error {
 }
 
 // SendVerifyCode 发送验证码（支持手机号和邮箱）
-func (s *AuthServiceImpl) SendVerifyCode(telephone, emailAddr string) error {
+func (s *AuthServiceImpl) SendVerifyCode(ctx context.Context, telephone, emailAddr string) error {
 	// 校验：手机号和邮箱至少填一个
 	if strings.TrimSpace(telephone) == "" && strings.TrimSpace(emailAddr) == "" {
 		return fmt.Errorf("手机号和邮箱不能同时为空")
@@ -256,7 +256,7 @@ func (s *AuthServiceImpl) SendVerifyCode(telephone, emailAddr string) error {
 		}
 
 		// 发送邮件验证码
-		err = email.SendVerifyCodeEmail(emailAddr, code)
+		err = email.SendVerifyCodeEmail(ctx, emailAddr, code)
 		if err != nil {
 			return fmt.Errorf("发送验证码失败：%v", err)
 		}
@@ -269,7 +269,7 @@ func (s *AuthServiceImpl) SendVerifyCode(telephone, emailAddr string) error {
 		}
 
 		// 发送短信验证码
-		err = sms.SendCode(telephone, code)
+		err = sms.SendCode(ctx, telephone, code)
 		if err != nil {
 			return fmt.Errorf("发送验证码失败：%v", err)
 		}
@@ -295,7 +295,7 @@ func (s *AuthServiceImpl) LoginByCode(ctx context.Context, telephone, emailAddr,
 	}
 
 	// 从Redis获取验证码
-	storedCode, err := redis.GetKey(key)
+	storedCode, err := redis.GetKey(ctx, key)
 	if err != nil {
 		return nil, fmt.Errorf("获取验证码失败：%v", err)
 	}

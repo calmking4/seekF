@@ -31,7 +31,7 @@ func (c *MessageController) GetUserMessageList(ctx *gin.Context) {
 	// 绑定请求参数
 	var req userreq.GetUserMessageListRequest
 	if err := ctx.BindJSON(&req); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "系统错误", http.StatusBadRequest)
 		return
 	}
@@ -58,7 +58,7 @@ func (c *MessageController) GetUserMessageList(ctx *gin.Context) {
 	}
 	messageList, total, err := c.messageService.GetUserMessageList(ctx.Request.Context(), currentUser, peerId, req.Page, req.PageSize, req.BeforeMessageId)
 	if err != nil {
-		zlog.Info("获取用户消息列表服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "获取用户消息列表服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -73,14 +73,14 @@ func (c *MessageController) GetUserMessageList(ctx *gin.Context) {
 func (c *MessageController) SearchMessages(ctx *gin.Context) {
 	var req userreq.SearchMessageRequest
 	if err := ctx.BindJSON(&req); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
 
 	messageList, total, err := c.messageService.SearchMessages(ctx.Request.Context(), ctx.GetString("Uuid"), req.SessionId, req.Keyword, req.Page, req.PageSize)
 	if err != nil {
-		zlog.Info("搜索消息服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "搜索消息服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -96,14 +96,14 @@ func (c *MessageController) SearchMessageSuggestions(ctx *gin.Context) {
 	userId := ctx.GetString("Uuid")
 	var req userreq.SearchMessageSuggestionsRequest
 	if err := ctx.BindJSON(&req); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx.Request.Context(), err.Error())
 		resp.Error(ctx, "参数错误", http.StatusBadRequest)
 		return
 	}
 
 	messageList, err := c.messageService.SearchMessageSuggestions(ctx.Request.Context(), userId, req.Keyword, req.PageSize)
 	if err != nil {
-		zlog.Info("搜索消息联想服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "搜索消息联想服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -131,7 +131,7 @@ func (c *MessageController) RecallMessage(ctx *gin.Context) {
 	for _, userId := range []string{message.SendId, message.ReceiveId} {
 		myredis.DelKeysWithPattern(constants.SessionListKeyPrefix + userId)
 		if websocket.ChatServer != nil {
-			websocket.ChatServer.PushNotification(userId, event)
+			websocket.ChatServer.PushNotification(ctx.Request.Context(), userId, event)
 		}
 	}
 	resp.Success(ctx, "撤回成功", event)
@@ -154,7 +154,7 @@ func (c *MessageController) DeleteMessage(ctx *gin.Context) {
 	myredis.DelKeysWithPattern(constants.SessionListKeyPrefix + userId)
 	event := gin.H{"type": "message_deleted", "uuid": req.MessageId, "user_id": userId}
 	if websocket.ChatServer != nil {
-		websocket.ChatServer.PushNotification(userId, event)
+		websocket.ChatServer.PushNotification(ctx.Request.Context(), userId, event)
 	}
 	resp.Success(ctx, "删除成功", event)
 }

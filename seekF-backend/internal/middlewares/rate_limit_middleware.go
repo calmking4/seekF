@@ -91,7 +91,7 @@ func AuthRequest(kind string) gin.HandlerFunc {
 		defer cancel()
 		failed, _ := c.Get(constants.AuthCredentialFailed)
 		if err := ratelimit.FinishAuth(task, identity, ip, kind, c.Writer.Status() == http.StatusOK, failed == true); err != nil {
-			zlog.Error("保存认证限流结果失败: " + err.Error())
+			zlog.Error(task, "保存认证限流结果失败: "+err.Error())
 		}
 	}
 }

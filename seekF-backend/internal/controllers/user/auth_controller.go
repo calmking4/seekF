@@ -35,7 +35,7 @@ func NewAuthController(authService userservice.AuthService) *AuthController {
 func (c *AuthController) Register(ctx *gin.Context) {
 	var req userservice.RegisterRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Info("注册参数错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "注册参数错误: "+err.Error())
 		resp.Error(ctx, "参数绑定失败", http.StatusBadRequest)
 		return
 	}
@@ -45,7 +45,7 @@ func (c *AuthController) Register(ctx *gin.Context) {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			ctx.Set(constants.AuthCredentialFailed, true)
 		}
-		zlog.Info("注册服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "注册服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -57,7 +57,7 @@ func (c *AuthController) Register(ctx *gin.Context) {
 func (c *AuthController) Login(ctx *gin.Context) {
 	var req userservice.LoginRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Info("登录参数错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "登录参数错误: "+err.Error())
 		resp.Error(ctx, "参数绑定失败", http.StatusBadRequest)
 		return
 	}
@@ -67,7 +67,7 @@ func (c *AuthController) Login(ctx *gin.Context) {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			ctx.Set(constants.AuthCredentialFailed, true)
 		}
-		zlog.Info("登录服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "登录服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -84,7 +84,7 @@ func (c *AuthController) Login(ctx *gin.Context) {
 func (c *AuthController) GithubLogin(ctx *gin.Context) {
 	authURL, state, err := c.authService.GithubAuthURL(ctx.Request.Context())
 	if err != nil {
-		zlog.Error("生成 GitHub 授权地址失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "生成 GitHub 授权地址失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -114,7 +114,7 @@ func (c *AuthController) GithubCallback(ctx *gin.Context) {
 			redirectWithError(err.Error())
 			return
 		}
-		zlog.Info("GitHub 授权被拒绝: " + errMsg)
+		zlog.Info(ctx.Request.Context(), "GitHub 授权被拒绝: "+errMsg)
 		redirectWithError("GitHub 授权已取消")
 		return
 	}
@@ -123,7 +123,7 @@ func (c *AuthController) GithubCallback(ctx *gin.Context) {
 
 	result, err := c.authService.LoginByGithub(ctx.Request.Context(), code, state, browserState)
 	if err != nil {
-		zlog.Error("GitHub 登录失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "GitHub 登录失败: "+err.Error())
 		redirectWithError(err.Error())
 		return
 	}
@@ -133,7 +133,7 @@ func (c *AuthController) GithubCallback(ctx *gin.Context) {
 
 	userBytes, err := json.Marshal(result.User)
 	if err != nil {
-		zlog.Error("序列化 GitHub 登录用户信息失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "序列化 GitHub 登录用户信息失败: "+err.Error())
 		redirectWithError("登录成功但跳转失败")
 		return
 	}
@@ -145,7 +145,7 @@ func (c *AuthController) GithubCallback(ctx *gin.Context) {
 func (c *AuthController) GiteeLogin(ctx *gin.Context) {
 	authURL, state, err := c.authService.GiteeAuthURL(ctx.Request.Context())
 	if err != nil {
-		zlog.Error("生成 Gitee 授权地址失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "生成 Gitee 授权地址失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -175,7 +175,7 @@ func (c *AuthController) GiteeCallback(ctx *gin.Context) {
 			redirectWithError(err.Error())
 			return
 		}
-		zlog.Info("Gitee 授权被拒绝: " + errMsg)
+		zlog.Info(ctx.Request.Context(), "Gitee 授权被拒绝: "+errMsg)
 		redirectWithError("Gitee 授权已取消")
 		return
 	}
@@ -184,7 +184,7 @@ func (c *AuthController) GiteeCallback(ctx *gin.Context) {
 
 	result, err := c.authService.LoginByGitee(ctx.Request.Context(), code, state, browserState)
 	if err != nil {
-		zlog.Error("Gitee 登录失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "Gitee 登录失败: "+err.Error())
 		redirectWithError(err.Error())
 		return
 	}
@@ -194,7 +194,7 @@ func (c *AuthController) GiteeCallback(ctx *gin.Context) {
 
 	userBytes, err := json.Marshal(result.User)
 	if err != nil {
-		zlog.Error("序列化 Gitee 登录用户信息失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "序列化 Gitee 登录用户信息失败: "+err.Error())
 		redirectWithError("登录成功但跳转失败")
 		return
 	}
@@ -220,7 +220,7 @@ func (c *AuthController) Logout(ctx *gin.Context) {
 	// 调用service层执行登出操作
 	err := c.authService.Logout(tokenString)
 	if err != nil {
-		zlog.Info("登出服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "登出服务错误: "+err.Error())
 		resp.Error(ctx, "退出登录失败", http.StatusInternalServerError)
 		return
 	}
@@ -235,15 +235,15 @@ func (c *AuthController) Logout(ctx *gin.Context) {
 func (c *AuthController) SendVerifyCode(ctx *gin.Context) {
 	var req userreq.SendVerifyCodeRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Info("发送验证码参数错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "发送验证码参数错误: "+err.Error())
 		resp.Error(ctx, "参数绑定失败", http.StatusBadRequest)
 		return
 	}
 
 	// 调用service层发送验证码
-	err := c.authService.SendVerifyCode(req.Telephone, req.Email)
+	err := c.authService.SendVerifyCode(ctx.Request.Context(), req.Telephone, req.Email)
 	if err != nil {
-		zlog.Info("发送验证码服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "发送验证码服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -255,7 +255,7 @@ func (c *AuthController) SendVerifyCode(ctx *gin.Context) {
 func (c *AuthController) LoginByCode(ctx *gin.Context) {
 	var req userreq.LoginByCodeRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		zlog.Info("验证码登录参数错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "验证码登录参数错误: "+err.Error())
 		resp.Error(ctx, "参数绑定失败", http.StatusBadRequest)
 		return
 	}
@@ -266,7 +266,7 @@ func (c *AuthController) LoginByCode(ctx *gin.Context) {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			ctx.Set(constants.AuthCredentialFailed, true)
 		}
-		zlog.Info("验证码登录服务错误: " + err.Error())
+		zlog.Info(ctx.Request.Context(), "验证码登录服务错误: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusBadRequest)
 		return
 	}

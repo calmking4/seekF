@@ -99,7 +99,7 @@ func (t *DiscoverPostsTool) HandleDiscoverPostsRequest(ctx context.Context, requ
 	}
 	posts, _, err := t.discoverDAO.SearchPostsPage(ctx, keyword, 1, limit, viewer)
 	if err != nil {
-		zlog.Error("搜索帖子失败: " + err.Error())
+		zlog.Error(ctx, "搜索帖子失败: "+err.Error())
 		return mcp.NewToolResultText("查询帖子失败: " + err.Error()), nil
 	}
 
@@ -131,7 +131,7 @@ func (t *DiscoverPostsTool) HandleDiscoverPostsRequest(ctx context.Context, requ
 	firstMediaURLByPostID := make(map[int64]string, len(posts))
 	mediaRows, mErr := t.discoverDAO.FindMediaByPostIds(ctx, postIDs)
 	if mErr != nil {
-		zlog.Error("批量加载帖子媒体失败: " + mErr.Error())
+		zlog.Error(ctx, "批量加载帖子媒体失败: "+mErr.Error())
 	} else {
 		for _, row := range mediaRows {
 			if _, exists := firstMediaURLByPostID[row.PostId]; !exists {
@@ -144,7 +144,7 @@ func (t *DiscoverPostsTool) HandleDiscoverPostsRequest(ctx context.Context, requ
 	if len(userUUIDs) > 0 {
 		users, uErr := t.userInfoDAO.FindUsersByUuids(ctx, userUUIDs)
 		if uErr != nil {
-			zlog.Error("批量加载用户信息失败: " + uErr.Error())
+			zlog.Error(ctx, "批量加载用户信息失败: "+uErr.Error())
 		} else {
 			for i := range users {
 				u := &users[i]
@@ -181,7 +181,7 @@ func (t *DiscoverPostsTool) HandleDiscoverPostsRequest(ctx context.Context, requ
 		var tags []string
 		if len(post.Tags) > 0 {
 			if jerr := json.Unmarshal(post.Tags, &tags); jerr != nil {
-				zlog.Error("反序列化帖子标签失败: " + jerr.Error())
+				zlog.Error(ctx, "反序列化帖子标签失败: "+jerr.Error())
 			}
 		}
 

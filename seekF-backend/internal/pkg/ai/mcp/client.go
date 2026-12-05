@@ -48,12 +48,12 @@ func InitMCPClient(ctx context.Context) error {
 		if err == nil {
 			stdioClient, einoTools, allToolInfos, allInvokableByName = candidate, tools, infos, invokable
 			toolsErr = nil
-			zlog.Info(fmt.Sprintf("MCP客户端初始化完成，工具数=%d", len(tools)))
+			zlog.Info(ctx, fmt.Sprintf("MCP客户端初始化完成，工具数=%d", len(tools)))
 			return nil
 		}
 		lastErr = err
 		toolsErr = err
-		zlog.Warn(fmt.Sprintf("MCP客户端初始化失败，第%d次尝试: %s", attempt, err.Error()))
+		zlog.Warn(ctx, fmt.Sprintf("MCP客户端初始化失败，第%d次尝试: %s", attempt, err.Error()))
 		if attempt < constants.MCPInitAttempts {
 			timer := time.NewTimer(constants.MCPInitRetryDelay)
 			select {

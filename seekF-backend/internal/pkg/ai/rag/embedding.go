@@ -122,7 +122,7 @@ func (e *Embedding) embedBatch(ctx context.Context, texts []string) ([][]float32
 
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
-		zlog.Error("向量化请求失败: " + string(body))
+		zlog.Error(ctx, "向量化请求失败: "+string(body))
 		return nil, fmt.Errorf("向量化请求失败，状态码: %d", resp.StatusCode)
 	}
 
@@ -150,6 +150,6 @@ func (e *Embedding) embedBatch(ctx context.Context, texts []string) ([][]float32
 		}
 	}
 
-	zlog.Debug(fmt.Sprintf("批量向量化完成: %d 个文本", len(texts)))
+	zlog.Debug(ctx, fmt.Sprintf("批量向量化完成: %d 个文本", len(texts)))
 	return embeddings, nil
 }

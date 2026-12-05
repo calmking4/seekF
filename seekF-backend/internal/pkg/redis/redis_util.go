@@ -60,11 +60,11 @@ func SetKeyEx(key string, value string, timeout time.Duration) error {
 }
 
 // GetKey 获取指定键的值
-func GetKey(key string) (string, error) {
+func GetKey(requestCtx context.Context, key string) (string, error) {
 	value, err := redisClient.Get(ctx, key).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
-			zlog.Info("该key不存在")
+			zlog.Info(requestCtx, "该key不存在")
 			return "", nil
 		}
 		return "", err
@@ -100,15 +100,15 @@ func GetKeyWithPrefixNilIsErr(prefix string) (string, error) {
 	}
 
 	if len(foundKeys) == 0 {
-		zlog.Info("没有找到相关前缀key")
+		zlog.Info(ctx, "没有找到相关前缀key")
 		return "", redis.Nil
 	}
 
 	if len(foundKeys) == 1 {
-		zlog.Info(fmt.Sprintln("成功找到了相关前缀key", foundKeys))
+		zlog.Info(ctx, fmt.Sprintln("成功找到了相关前缀key", foundKeys))
 		return foundKeys[0], nil
 	} else {
-		zlog.Error("找到了数量大于1的key，查找异常")
+		zlog.Error(ctx, "找到了数量大于1的key，查找异常")
 		return "", errors.New("找到了数量大于1的key，查找异常")
 	}
 }
@@ -132,15 +132,15 @@ func GetKeyWithSuffixNilIsErr(suffix string) (string, error) {
 	}
 
 	if len(foundKeys) == 0 {
-		zlog.Info("没有找到相关后缀key")
+		zlog.Info(ctx, "没有找到相关后缀key")
 		return "", redis.Nil
 	}
 
 	if len(foundKeys) == 1 {
-		zlog.Info(fmt.Sprintln("成功找到了相关后缀key", foundKeys))
+		zlog.Info(ctx, fmt.Sprintln("成功找到了相关后缀key", foundKeys))
 		return foundKeys[0], nil
 	} else {
-		zlog.Error("找到了数量大于1的key，查找异常")
+		zlog.Error(ctx, "找到了数量大于1的key，查找异常")
 		return "", errors.New("找到了数量大于1的key，查找异常")
 	}
 }

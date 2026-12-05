@@ -190,7 +190,7 @@ func (c *SupportController) AlipayNotify(ctx *gin.Context) {
 		if len(orderNo) > 64 {
 			orderNo = orderNo[:64]
 		}
-		zlog.Error("处理支付宝助力通知失败，订单号=" + orderNo + ": " + err.Error())
+		zlog.Error(ctx.Request.Context(), "处理支付宝助力通知失败，订单号="+orderNo+": "+err.Error())
 		ctx.String(http.StatusBadRequest, "failure")
 		return
 	}

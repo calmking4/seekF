@@ -43,7 +43,7 @@ func (c *NotificationController) ListNotifications(ctx *gin.Context) {
 
 	notifications, total, err := c.notificationService.ListNotifications(ctx.Request.Context(), userId, req.Page, req.PageSize, req.Category, req.UnreadOnly)
 	if err != nil {
-		zlog.Error("获取通知列表失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "获取通知列表失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -66,14 +66,14 @@ func (c *NotificationController) GetUnreadCount(ctx *gin.Context) {
 
 	count, err := c.notificationService.GetUnreadCount(ctx.Request.Context(), userId)
 	if err != nil {
-		zlog.Error("获取未读通知数失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "获取未读通知数失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	counts, err := c.notificationService.GetUnreadCounts(ctx.Request.Context(), userId)
 	if err != nil {
-		zlog.Error("获取分类未读数失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "获取分类未读数失败: "+err.Error())
 		resp.Error(ctx, "获取分类未读数失败", http.StatusInternalServerError)
 		return
 	}
@@ -99,7 +99,7 @@ func (c *NotificationController) MarkAsRead(ctx *gin.Context) {
 	}
 
 	if err := c.notificationService.MarkAsRead(ctx.Request.Context(), userId, req.Ids); err != nil {
-		zlog.Error("标记通知已读失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "标记通知已读失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -121,7 +121,7 @@ func (c *NotificationController) MarkCategoryAsRead(ctx *gin.Context) {
 	}
 	lastId, err := c.notificationService.MarkCategoryAsRead(ctx.Request.Context(), userId, req.Category)
 	if err != nil {
-		zlog.Error("标记分类通知已读失败，用户: " + userId + "，分类: " + req.Category + ": " + err.Error())
+		zlog.Error(ctx.Request.Context(), "标记分类通知已读失败，用户: "+userId+"，分类: "+req.Category+": "+err.Error())
 		resp.Error(ctx, "标记分类通知已读失败", http.StatusInternalServerError)
 		return
 	}
@@ -137,7 +137,7 @@ func (c *NotificationController) MarkAllAsRead(ctx *gin.Context) {
 	}
 
 	if err := c.notificationService.MarkAllAsRead(ctx.Request.Context(), userId); err != nil {
-		zlog.Error("标记所有通知已读失败: " + err.Error())
+		zlog.Error(ctx.Request.Context(), "标记所有通知已读失败: "+err.Error())
 		resp.Error(ctx, err.Error(), http.StatusInternalServerError)
 		return
 	}

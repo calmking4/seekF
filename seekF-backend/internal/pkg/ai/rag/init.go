@@ -33,7 +33,7 @@ func InitRAG() error {
 	models := cfg.AIModelConfig
 	queryRewriter, err := newQueryRewriter(models.GlmApiKey, models.GlmBaseUrl, models.QueryRewriteModel)
 	if err != nil {
-		zlog.Warn("初始化知识库查询改写模型失败，将使用原始问题检索: " + err.Error())
+		zlog.Warn(context.Background(), "初始化知识库查询改写模型失败，将使用原始问题检索: "+err.Error())
 	}
 	ragInstance = &RAG{
 		embedding:     NewEmbedding(models.GlmApiKey, models.GlmEmbeddingModel, models.GlmBaseUrl),
@@ -45,7 +45,7 @@ func InitRAG() error {
 			baseURL: strings.TrimSpace(models.QwenBaseUrl),
 		},
 	}
-	zlog.Info("RAG初始化完成")
+	zlog.Info(context.Background(), "RAG初始化完成")
 	return nil
 }
 
@@ -87,7 +87,7 @@ func (r *RAG) HybridSearch(ctx context.Context, collectionName string, query str
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		zlog.Warn("知识库分词失败，降级为语义检索，集合=" + collectionName + ": " + err.Error())
+		zlog.Warn(ctx, "知识库分词失败，降级为语义检索，集合="+collectionName+": "+err.Error())
 		text = ""
 	}
 	return db.GetQdrant().HybridSearch(ctx, collectionName, denseVectors[0], text, topK)

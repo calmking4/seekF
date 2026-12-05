@@ -273,10 +273,10 @@ return 0
 ## 调试日志
 
 ```go
-zlog.Info("GitHub 授权被拒绝: " + errMsg)
-zlog.Error("生成 GitHub 授权地址失败: " + err.Error())
-zlog.Error("GitHub 登录失败: " + err.Error())
-zlog.Error("序列化 GitHub 登录用户信息失败: " + err.Error())
+zlog.Info(ctx.Request.Context(), "GitHub 授权被拒绝: "+errMsg)
+zlog.Error(ctx.Request.Context(), "生成 GitHub 授权地址失败: "+err.Error())
+zlog.Error(ctx.Request.Context(), "GitHub 登录失败: "+err.Error())
+zlog.Error(ctx.Request.Context(), "序列化 GitHub 登录用户信息失败: "+err.Error())
 ```
 
 ## 常见问题

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -46,8 +47,9 @@ func SetSession(token string, sess Session) error {
 	return redis.SetKeyEx(SessionPrefix+token, string(payload), sessionTTL())
 }
 
-func GetSession(token string) (*Session, error) {
-	raw, err := redis.GetKey(SessionPrefix + token)
+// GetSession 查询并解码令牌对应的登录会话。
+func GetSession(ctx context.Context, token string) (*Session, error) {
+	raw, err := redis.GetKey(ctx, SessionPrefix+token)
 	if err != nil {
 		return nil, err
 	}

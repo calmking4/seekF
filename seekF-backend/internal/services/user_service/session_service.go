@@ -373,13 +373,13 @@ func (s *SessionServiceImpl) GetSessionList(ctx context.Context, userId string) 
 func (s *SessionServiceImpl) DeleteSession(ctx context.Context, userId string, sessionId string) error {
 	// 仅软删除本人私聊会话，保留对方会话和历史消息。
 	if err := s.sessionDAO.DeleteSession(ctx, userId, sessionId); err != nil {
-		zlog.Error("删除私聊会话失败，用户=" + userId + "，会话=" + sessionId + ": " + err.Error())
+		zlog.Error(ctx, "删除私聊会话失败，用户="+userId+"，会话="+sessionId+": "+err.Error())
 		return fmt.Errorf("系统错误")
 	}
 
 	// 清除用户会话列表缓存
 	if err := myredis.DelKeysWithPattern(constants.SessionListKeyPrefix + userId); err != nil {
-		zlog.Error(err.Error())
+		zlog.Error(ctx, err.Error())
 	}
 
 	return nil
