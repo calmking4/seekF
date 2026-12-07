@@ -27,6 +27,9 @@ const DefaultTraceServiceName = "seekf-backend"
 
 var traceProvider *sdktrace.TracerProvider
 
+// httpSpanNameFormatterKey 是出站 Span 命名规则在上下文中的键。
+type httpSpanNameFormatterKey struct{}
+
 // InitTracing 按TOML配置初始化追踪和异步OTLP导出。
 func InitTracing(ctx context.Context, cfg configs.TracingConfig) error {
 	endpoint := strings.TrimSpace(cfg.Endpoint)
@@ -84,7 +87,24 @@ func TraceHTTPTransport(base http.RoundTripper) http.RoundTripper {
 	}
 	return otelhttp.NewTransport(outboundHTTPTransport{base: base},
 		otelhttp.WithPropagators(propagation.NewCompositeTextMapPropagator()),
+		otelhttp.WithSpanNameFormatter(outboundHTTPSpanName),
 	)
+}
+
+// WithHTTPSpanNameFormatter 为沿用此上下文的 HTTP 请求指定 Span 名，返回空字符串时使用默认名。
+func WithHTTPSpanNameFormatter(ctx context.Context, formatter func(*http.Request) string) context.Context {
+	return context.WithValue(ctx, httpSpanNameFormatterKey{}, formatter)
+}
+
+// outboundHTTPSpanName 优先使用请求上下文提供的名称。
+func outboundHTTPSpanName(_ string, req *http.Request) string {
+	formatter, _ := req.Context().Value(httpSpanNameFormatterKey{}).(func(*http.Request) string)
+	if formatter != nil {
+		if name := formatter(req); name != "" {
+			return name
+		}
+	}
+	return "HTTP " + req.Method
 }
 
 type outboundHTTPTransport struct {

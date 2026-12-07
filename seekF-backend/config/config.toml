@@ -102,7 +102,7 @@ qwenLocalModel = ""
 qwenLocalBaseUrl = ""
 
 glmEmbeddingModel = ""
-queryRewriteModel = "glm-4.7-flash"
+queryRewriteModel = "glm-4"
 rerankModel = "qwen3-rerank"
 ttsModel = "glm-tts"
 ttsVoice = "chuichui"

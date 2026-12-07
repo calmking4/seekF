@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +27,7 @@ import (
 	"seekF-backend/internal/pkg/ai/tts"
 	"seekF-backend/internal/pkg/constants"
 	"seekF-backend/internal/pkg/db"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/ratelimit"
 	redispkg "seekF-backend/internal/pkg/redis"
 	"seekF-backend/internal/pkg/util"
@@ -809,7 +811,16 @@ func knowledgeReferences(results []SearchResult) []chatSource {
 }
 
 // searchKnowledgeContext 改写检索问题，召回并精排候选正文以构建模型上下文。
-func (s *AIChatServiceImpl) searchKnowledgeContext(ctx context.Context, userId string, current *models.Message, messages []models.Message) ([]SearchResult, error) {
+func (s *AIChatServiceImpl) searchKnowledgeContext(ctx context.Context, userId string, current *models.Message, messages []models.Message) (_ []SearchResult, resultErr error) {
+	ctx, span := otel.Tracer("seekf/aichat").Start(ctx, "ai.rag.search")
+	defer func() {
+		if resultErr != nil {
+			span.SetStatus(codes.Error, "知识库检索失败")
+		}
+		span.End()
+	}()
+	ctx = observability.WithHTTPSpanNameFormatter(ctx, knowledgeHTTPSpanName)
+
 	query := current.Content
 	ragInst := rag.GetRAG()
 	if ragInst != nil && (current.Url == "" || query != "图片") {
@@ -855,6 +866,24 @@ func (s *AIChatServiceImpl) searchKnowledgeContext(ctx context.Context, userId s
 	}
 	zlog.Debug(ctx, fmt.Sprintf("知识库精排完成，用户ID=%s，候选数=%d，耗时=%s", userId, len(results), time.Since(started)))
 	return selected, nil
+}
+
+// knowledgeHTTPSpanName 标记 AI 知识库查询中各类 HTTP 调用的用途。
+func knowledgeHTTPSpanName(req *http.Request) string {
+	name := "HTTP " + req.Method
+	path := strings.TrimRight(req.URL.Path, "/")
+	switch {
+	case strings.HasSuffix(path, "/chat/completions"):
+		return name + " rag.rewrite"
+	case strings.HasSuffix(path, "/embeddings"):
+		return name + " rag.embedding"
+	case strings.HasSuffix(path, "/_analyze"):
+		return name + " es.analyze"
+	case strings.HasSuffix(path, "/text-rerank"):
+		return name + " rag.rerank"
+	default:
+		return ""
+	}
 }
 
 // knowledgeRewriteHistory 提取以用户提问开始的近期文本对话，排除当前问题。
@@ -937,20 +966,23 @@ func (s *AIChatServiceImpl) persistAndCompleteAIMessage(ctx context.Context, req
 		Status:     1,
 	}
 	// 回答及会话摘要一起提交，写入失败时不发送完成信号。
-	if err := db.GormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	persistCtx, span := otel.Tracer("seekf/aichat").Start(ctx, "ai.persist")
+	defer span.End()
+	if err := db.GormDB.WithContext(persistCtx).Transaction(func(tx *gorm.DB) error {
 		// 与会话删除使用同一行锁，避免删除期间生成出孤立回答。
-		if _, err := userdao.NewSessionDAO(tx).GetOwnedSessionForUpdate(ctx, userId, req.SessionId); err != nil {
+		if _, err := userdao.NewSessionDAO(tx).GetOwnedSessionForUpdate(persistCtx, userId, req.SessionId); err != nil {
 			return fmt.Errorf("AI会话已失效: %w", err)
 		}
-		if err := userdao.NewMessageDAO(tx).CreateMessage(ctx, aiMessage); err != nil {
+		if err := userdao.NewMessageDAO(tx).CreateMessage(persistCtx, aiMessage); err != nil {
 			return fmt.Errorf("保存AI回答失败: %w", err)
 		}
-		if err := userdao.NewSessionDAO(tx).UpdateSessionLastMessage(ctx, req.SessionId, finalContent, userMessage.CreatedAt); err != nil {
+		if err := userdao.NewSessionDAO(tx).UpdateSessionLastMessage(persistCtx, req.SessionId, finalContent, userMessage.CreatedAt); err != nil {
 			return fmt.Errorf("更新AI会话摘要失败: %w", err)
 		}
 		return nil
 	}); err != nil {
-		zlog.Error(ctx, "持久化AI回答失败，sessionId="+req.SessionId+": "+err.Error())
+		span.SetStatus(codes.Error, "持久化AI回答失败")
+		zlog.Error(persistCtx, "持久化AI回答失败，sessionId="+req.SessionId+": "+err.Error())
 		return err
 	}
 
@@ -958,7 +990,15 @@ func (s *AIChatServiceImpl) persistAndCompleteAIMessage(ctx context.Context, req
 }
 
 // streamChatModel 逐块交付模型输出，读取或保存失败立即结束，避免截断回答被标记为完成。
-func streamChatModel(ctx context.Context, m einomodel.ToolCallingChatModel, messages []*schema.Message, onChunk func(chunk string) error) (string, error) {
+func streamChatModel(ctx context.Context, m einomodel.ToolCallingChatModel, messages []*schema.Message, onChunk func(chunk string) error) (_ string, resultErr error) {
+	ctx, span := otel.Tracer("seekf/aichat").Start(ctx, "ai.model.stream")
+	defer func() {
+		if resultErr != nil {
+			span.SetStatus(codes.Error, "模型流式输出失败")
+		}
+		span.End()
+	}()
+
 	stream, err := m.Stream(ctx, messages)
 	if err != nil {
 		return "", err
@@ -1021,9 +1061,14 @@ func runMCPAgentFlow(ctx context.Context, userId string, chatModel einomodel.Too
 	//       {ID: "call_002", Function: {Name: "web_search",  Arguments: `{"query":"北京今日天气"}`}},
 	//   ]
 	// 如果 AI 觉得不需要工具（比如问"1+1=?"），ToolCalls 为空，回退到普通流式回答。
-	first, err := modelWithTools.Generate(ctx, chatMessages)
+	modelCtx, span := otel.Tracer("seekf/aichat").Start(ctx, "ai.model.generate")
+	first, err := modelWithTools.Generate(modelCtx, chatMessages)
 	if err != nil {
-		zlog.Error(ctx, "MCP代理生成(工具决策)失败: "+err.Error())
+		span.SetStatus(codes.Error, "模型工具决策失败")
+	}
+	span.End()
+	if err != nil {
+		zlog.Error(modelCtx, "MCP代理生成(工具决策)失败: "+err.Error())
 		return "", false, nil, nil, nil
 	}
 
