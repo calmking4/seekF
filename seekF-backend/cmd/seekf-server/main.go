@@ -41,7 +41,7 @@ func main() {
 		zlog.Fatal(ctx, err.Error())
 	}
 	// 初始化Redis
-	if err := redispkg.InitRedis(ctx); err != nil {
+	if err := redispkg.InitRedis(ctx, userservice.SkipAIStreamDeltaTrace); err != nil {
 		zlog.Fatal(ctx, "初始化Redis失败: "+err.Error())
 	}
 	// 初始化ES

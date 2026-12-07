@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -10,12 +11,15 @@ import (
 	"seekF-backend/internal/configs"
 	"seekF-backend/internal/pkg/zlog"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // DefaultTraceServiceName 是后端默认的追踪服务名。
@@ -71,4 +75,27 @@ func ShutdownTracing() {
 	if err := traceProvider.Shutdown(ctx); err != nil {
 		zlog.Warn(ctx, "关闭OpenTelemetry链路追踪失败: "+err.Error())
 	}
+}
+
+// TraceHTTPTransport 包装现有 Transport，将出站请求关联到本地链路。
+func TraceHTTPTransport(base http.RoundTripper) http.RoundTripper {
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return otelhttp.NewTransport(outboundHTTPTransport{base: base},
+		otelhttp.WithPropagators(propagation.NewCompositeTextMapPropagator()),
+	)
+}
+
+type outboundHTTPTransport struct {
+	base http.RoundTripper
+}
+
+// RoundTrip 仅在 Span 中记录目标源地址，排除签名参数和资源路径。
+func (t outboundHTTPTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if span := trace.SpanFromContext(req.Context()); span.IsRecording() {
+		target := url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host}
+		span.SetAttributes(attribute.String("url.full", target.String()))
+	}
+	return t.base.RoundTrip(req)
 }

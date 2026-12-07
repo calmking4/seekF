@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"strings"
@@ -20,7 +21,15 @@ import (
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
+
+// tracingClient 为通过stdio发送的工具调用传递链路上下文。
+type tracingClient struct {
+	*client.Client
+}
 
 var (
 	// 保护退出时关闭客户端与请求读取工具缓存的并发访问。
@@ -166,7 +175,7 @@ func loadMCPClient(lifetimeCtx context.Context) (_ *client.Client, _ []einotool.
 	if _, err := candidate.Initialize(ctx, request); err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("MCP协议握手失败: %w", err)
 	}
-	tools, err := mcpp.GetTools(ctx, &mcpp.Config{Cli: candidate})
+	tools, err := mcpp.GetTools(ctx, &mcpp.Config{Cli: tracingClient{Client: candidate}})
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("加载MCP工具失败: %w", err)
 	}
@@ -191,4 +200,31 @@ func loadMCPClient(lifetimeCtx context.Context) (_ *client.Client, _ []einotool.
 		invokable[info.Name] = implementation
 	}
 	return candidate, tools, infos, invokable, nil
+}
+
+// CallTool 创建客户端Span，并将其上下文写入MCP请求元数据。
+func (c tracingClient) CallTool(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx, span := startToolSpan(ctx, request.Params.Name, trace.SpanKindClient)
+	defer span.End()
+
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ctx, carrier)
+	if len(carrier) > 0 {
+		meta := &mcp.Meta{AdditionalFields: make(map[string]any)}
+		if existing := request.Params.Meta; existing != nil {
+			meta.ProgressToken = existing.ProgressToken
+			maps.Copy(meta.AdditionalFields, existing.AdditionalFields)
+		}
+		delete(meta.AdditionalFields, "tracestate")
+		for key, value := range carrier {
+			meta.AdditionalFields[key] = value
+		}
+		request.Params.Meta = meta
+	}
+
+	result, err := c.Client.CallTool(ctx, request)
+	if err != nil || (result != nil && result.IsError) {
+		span.SetStatus(codes.Error, "MCP工具调用失败")
+	}
+	return result, err
 }

@@ -13,13 +13,18 @@ import (
 
 	"seekF-backend/internal/pkg/db"
 	"seekF-backend/internal/pkg/kafka"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/redis"
 )
 
 // probeHTTPClient 复用探测连接并禁止重定向，单次请求最多等待两秒。
-var probeHTTPClient = &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-	return http.ErrUseLastResponse
-}}
+var probeHTTPClient = &http.Client{
+	Timeout:   2 * time.Second,
+	Transport: observability.TraceHTTPTransport(nil),
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 // Check 并行检查六项依赖，MySQL连接探测由调用方提供以保持原有DAO连接。
 func Check(ctx context.Context, pingMySQL func(context.Context) error) []Result {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 
 	"golang.org/x/oauth2"
 )
@@ -54,7 +55,7 @@ func ExchangeAndGetGiteeUser(ctx context.Context, code string) (*GiteeUser, erro
 	oauthCfg := newGiteeOAuthConfig()
 
 	// Gitee 国内访问，无需代理
-	httpClient := &http.Client{}
+	httpClient := &http.Client{Transport: observability.TraceHTTPTransport(nil)}
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, httpClient)
 
 	token, err := oauthCfg.Exchange(ctx, code)
@@ -66,13 +67,13 @@ func ExchangeAndGetGiteeUser(ctx context.Context, code string) (*GiteeUser, erro
 	tokenSource := oauth2.StaticTokenSource(token)
 	apiClient := oauth2.NewClient(ctx, tokenSource)
 
-	user, err := fetchGiteeUser(apiClient)
+	user, err := fetchGiteeUser(ctx, apiClient)
 	if err != nil {
 		return nil, err
 	}
 
 	if user.Email == "" {
-		email, err := fetchGiteePrimaryEmail(apiClient)
+		email, err := fetchGiteePrimaryEmail(ctx, apiClient)
 		if err == nil && email != "" {
 			user.Email = email
 		}
@@ -82,8 +83,9 @@ func ExchangeAndGetGiteeUser(ctx context.Context, code string) (*GiteeUser, erro
 	return user, nil
 }
 
-func fetchGiteeUser(client *http.Client) (*GiteeUser, error) {
-	resp, err := client.Get("https://gitee.com/api/v5/user")
+// fetchGiteeUser 查询 Gitee 用户信息。
+func fetchGiteeUser(ctx context.Context, client *http.Client) (*GiteeUser, error) {
+	resp, err := getOAuthResource(ctx, client, "https://gitee.com/api/v5/user")
 	if err != nil {
 		return nil, fmt.Errorf("请求 Gitee 用户信息失败: %w", err)
 	}
@@ -108,8 +110,9 @@ func fetchGiteeUser(client *http.Client) (*GiteeUser, error) {
 	return &user, nil
 }
 
-func fetchGiteePrimaryEmail(client *http.Client) (string, error) {
-	resp, err := client.Get("https://gitee.com/api/v5/emails")
+// fetchGiteePrimaryEmail 查询 Gitee 用户的首选邮箱。
+func fetchGiteePrimaryEmail(ctx context.Context, client *http.Client) (string, error) {
+	resp, err := getOAuthResource(ctx, client, "https://gitee.com/api/v5/emails")
 	if err != nil {
 		return "", fmt.Errorf("请求 Gitee 邮箱列表失败: %w", err)
 	}

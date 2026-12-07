@@ -2,6 +2,7 @@ package sms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"seekF-backend/internal/configs"
 	zlog "seekF-backend/internal/pkg/zlog"
@@ -11,6 +12,10 @@ import (
 	util "github.com/alibabacloud-go/tea-utils/v2/service"
 	"github.com/alibabacloud-go/tea/tea"
 	credential "github.com/aliyun/credentials-go/credentials"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // CreateClient 创建阿里云短信客户端
@@ -66,7 +71,13 @@ func SendSMSCode(ctx context.Context, telephone, code string) error {
 	}
 
 	// 发送短信
+	span := startSMSRequest(ctx, "dysmsapi.aliyuncs.com")
 	resp, err := client.SendSmsWithOptions(req, &util.RuntimeOptions{})
+	var status *int32
+	if resp != nil {
+		status = resp.StatusCode
+	}
+	finishSMSRequest(span, status, err)
 	if err != nil {
 		zlog.Info(ctx, "发送短信失败: "+err.Error())
 		return err
@@ -80,4 +91,29 @@ func SendSMSCode(ctx context.Context, telephone, code string) error {
 
 	zlog.Info(ctx, "发送短信成功，RequestId: "+*resp.Body.RequestId)
 	return nil
+}
+
+// startSMSRequest 创建出站 Span，保留 SDK 的连接与超时管理。
+func startSMSRequest(ctx context.Context, host string) trace.Span {
+	_, span := otel.Tracer("seekf/sms").Start(ctx, "HTTP POST",
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(attribute.String("server.address", host), attribute.String("http.request.method", "POST")),
+	)
+	return span
+}
+
+// finishSMSRequest 记录 SDK 返回的 HTTP 状态，不收集短信内容及错误详情。
+func finishSMSRequest(span trace.Span, status *int32, err error) {
+	defer span.End()
+	if status != nil {
+		span.SetAttributes(attribute.Int("http.response.status_code", int(*status)))
+	} else if err != nil {
+		var sdkErr *tea.SDKError
+		if errors.As(err, &sdkErr) && sdkErr.StatusCode != nil {
+			span.SetAttributes(attribute.Int("http.response.status_code", *sdkErr.StatusCode))
+		}
+	}
+	if err != nil {
+		span.SetStatus(codes.Error, "短信网关请求失败")
+	}
 }

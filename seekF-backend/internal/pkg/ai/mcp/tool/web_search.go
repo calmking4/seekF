@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/zlog"
 
 	"bytes"
@@ -18,7 +19,8 @@ import (
 
 // 复用连接，降低 Tavily 请求 TLS 握手开销
 var tavilyHTTPClient = &http.Client{
-	Timeout: 15 * time.Second,
+	Timeout:   15 * time.Second,
+	Transport: observability.TraceHTTPTransport(nil),
 }
 
 // SearchSource 搜索来源

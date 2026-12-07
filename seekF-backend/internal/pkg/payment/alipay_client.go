@@ -18,9 +18,15 @@ import (
 	"time"
 
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 
 	"github.com/shopspring/decimal"
 )
+
+var alipayHTTPClient = &http.Client{
+	Timeout:   12 * time.Second,
+	Transport: observability.TraceHTTPTransport(nil),
+}
 
 // AlipayTrade 支付宝查单或通知中的业务结果。
 type AlipayTrade struct {
@@ -186,7 +192,7 @@ func alipayRequest(ctx context.Context, cfg configs.AlipayConfig, method string,
 		return nil, fmt.Errorf("构造支付宝请求失败: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	response, err := (&http.Client{Timeout: 12 * time.Second}).Do(req)
+	response, err := alipayHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("请求支付宝失败: %w", err)
 	}

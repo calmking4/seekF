@@ -56,6 +56,7 @@ func sendSMSVerifyCode(ctx context.Context, client *dypnsapi.Client, cfg configs
 	if err != nil {
 		return fmt.Errorf("构建号码认证模板参数失败：%w", err)
 	}
+	span := startSMSRequest(ctx, "dypnsapi.aliyuncs.com")
 	resp, err := client.SendSmsVerifyCodeWithOptions(&dypnsapi.SendSmsVerifyCodeRequest{
 		PhoneNumber:      tea.String(telephone),
 		CountryCode:      tea.String("86"),
@@ -64,6 +65,11 @@ func sendSMSVerifyCode(ctx context.Context, client *dypnsapi.Client, cfg configs
 		TemplateParam:    tea.String(string(params)),
 		ReturnVerifyCode: tea.Bool(false),
 	}, &util.RuntimeOptions{})
+	var status *int32
+	if resp != nil {
+		status = resp.StatusCode
+	}
+	finishSMSRequest(span, status, err)
 	if err != nil {
 		return fmt.Errorf("发送号码认证短信失败：%w", err)
 	}

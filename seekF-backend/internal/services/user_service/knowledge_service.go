@@ -11,6 +11,7 @@ import (
 	"seekF-backend/internal/models"
 	"seekF-backend/internal/pkg/ai/rag"
 	"seekF-backend/internal/pkg/constants"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/util"
 	"seekF-backend/internal/pkg/zlog"
 )
@@ -18,11 +19,11 @@ import (
 // httpClient 带超时的 HTTP 客户端
 var httpClient = &http.Client{
 	Timeout: 30 * time.Second,
-	Transport: &http.Transport{
+	Transport: observability.TraceHTTPTransport(&http.Transport{
 		MaxIdleConns:        100,
 		IdleConnTimeout:     90 * time.Second,
 		MaxIdleConnsPerHost: 10,
-	},
+	}),
 }
 
 // maxDownloadSize 最大下载大小 10MB

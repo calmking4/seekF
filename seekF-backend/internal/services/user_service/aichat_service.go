@@ -36,6 +36,9 @@ import (
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"gorm.io/gorm"
 )
 
@@ -268,6 +271,17 @@ var ErrAIStreamForbidden = errors.New("无权访问该回答")
 
 var aiStreamCursorPattern = regexp.MustCompile(`^[0-9]{1,20}-[0-9]{1,20}$`)
 
+// SkipAIStreamDeltaTrace 识别追加AI文本片段的命令，由生成任务汇总其写入次数和耗时。
+func SkipAIStreamDeltaTrace(cmd redis.Cmder) bool {
+	args := cmd.Args()
+	// EVAL的参数依次为命令、脚本、键数量、Stream键及脚本参数，首个脚本参数是事件类型。
+	if cmd.Name() != "eval" || len(args) < 5 || args[2] != 1 || args[4] != "delta" {
+		return false
+	}
+	key, ok := args[3].(string)
+	return ok && strings.HasPrefix(key, constants.AIStreamKeyPrefix)
+}
+
 // appendAIStreamEvent 原子追加事件并续期，只使用一个Stream键，不裁剪运行中的片段。
 func appendAIStreamEvent(ctx context.Context, writer *aiStreamWriter, kind string, payload any) error {
 	data, err := json.Marshal(payload)
@@ -349,7 +363,12 @@ func (s *AIChatServiceImpl) StartMessageStream(ctx context.Context, userId strin
 func (s *AIChatServiceImpl) runMessageStream(ctx context.Context, cancel context.CancelFunc, release func(), userId string, req userreq.SendAIMessageRequest, message *models.Message, info userresp.AIStreamInfo, writer *aiStreamWriter) {
 	defer cancel()
 	defer release()
+	ctx, span := otel.Tracer("seekf/aichat").Start(ctx, "ai.generate")
+	defer span.End()
+
 	var resultErr error
+	var deltaWrites int
+	var deltaWriteDuration time.Duration
 	stopHeartbeat, heartbeatDone := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(heartbeatDone)
@@ -383,14 +402,24 @@ func (s *AIChatServiceImpl) runMessageStream(ctx context.Context, cancel context
 		if resultErr != nil {
 			kind, payload = "error", map[string]string{"error": resultErr.Error()}
 			zlog.Error(ctx, "AI回答生成失败，streamId="+info.StreamId+": "+resultErr.Error())
+			span.SetStatus(codes.Error, "AI回答生成失败")
 		}
 		if err := appendAIStreamEvent(finishCtx, writer, kind, payload); err != nil {
 			zlog.Error(finishCtx, "保存AI回答终态失败，streamId="+info.StreamId+": "+err.Error())
+			span.SetStatus(codes.Error, "保存AI回答终态失败")
 		}
+		span.SetAttributes(
+			attribute.Int("ai.stream.delta_write_count", deltaWrites),
+			attribute.Float64("ai.stream.delta_write_duration_ms", float64(deltaWriteDuration)/float64(time.Millisecond)),
+		)
 	}()
 	resultErr = s.generateAIMessage(ctx, userId, req, message, info.MessageId,
 		func(chunk string) error {
-			return appendAIStreamEvent(ctx, writer, "delta", map[string]string{"content": chunk})
+			started := time.Now()
+			err := appendAIStreamEvent(ctx, writer, "delta", map[string]string{"content": chunk})
+			deltaWrites++
+			deltaWriteDuration += time.Since(started)
+			return err
 		},
 		func(sources []chatSource) error {
 			return appendAIStreamEvent(ctx, writer, "sources", map[string]any{"sources": sources})

@@ -7,7 +7,9 @@ import (
 	"seekF-backend/internal/configs"
 	"seekF-backend/internal/pkg/db"
 
+	"seekF-backend/internal/pkg/ai/mcp"
 	"seekF-backend/internal/pkg/ai/mcp/tool"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/zlog"
 
 	"github.com/mark3labs/mcp-go/server"
@@ -24,6 +26,10 @@ func main() {
 		os.Exit(1)
 	}
 	ctx := context.Background()
+	if err := observability.InitTracing(ctx, configs.GetConfig().TracingConfig); err != nil {
+		zlog.Warn(ctx, "初始化MCP链路追踪失败: "+err.Error())
+	}
+	defer observability.ShutdownTracing()
 	if err := db.InitMySQL(); err != nil {
 		zlog.Fatal(ctx, err.Error())
 	}
@@ -42,6 +48,7 @@ func main() {
 		"seekF-mcp-server",
 		"1.0.0",
 		server.WithToolCapabilities(false),
+		server.WithToolHandlerMiddleware(mcp.TraceToolHandler),
 		server.WithRecovery(),
 	)
 
@@ -61,6 +68,7 @@ func main() {
 
 	// 启动服务器（阻塞运行）
 	if err := stdioServer.Listen(ctx, os.Stdin, os.Stdout); err != nil {
+		observability.ShutdownTracing()
 		fmt.Fprintf(os.Stderr, "MCP Server 启动失败: %v\n", err)
 		os.Exit(1)
 	}

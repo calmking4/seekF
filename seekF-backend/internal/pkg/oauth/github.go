@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/github"
@@ -38,23 +39,15 @@ func newGithubOAuthConfig() *oauth2.Config {
 	}
 }
 
-// newHTTPClient 创建带代理的 HTTP 客户端
-func newHTTPClient(ctx context.Context) *http.Client {
-	cfg := configs.GetConfig()
-	proxyURL := cfg.GithubOAuthConfig.ProxyURL
-	if proxyURL == "" {
-		return oauth2.NewClient(ctx, oauth2.StaticTokenSource(nil))
+// newGitHubHTTPClient 创建共享换令牌与用户查询连接的 HTTP 客户端。
+func newGitHubHTTPClient() *http.Client {
+	var transport http.RoundTripper
+	if proxyURL := configs.GetConfig().GithubOAuthConfig.ProxyURL; proxyURL != "" {
+		if proxy, err := url.Parse(proxyURL); err == nil {
+			transport = &http.Transport{Proxy: http.ProxyURL(proxy)}
+		}
 	}
-
-	proxy, err := url.Parse(proxyURL)
-	if err != nil {
-		return oauth2.NewClient(ctx, oauth2.StaticTokenSource(nil))
-	}
-
-	transport := &http.Transport{
-		Proxy: http.ProxyURL(proxy),
-	}
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: observability.TraceHTTPTransport(transport)}
 }
 
 // GetAuthCodeURL 生成 GitHub 授权跳转地址
@@ -66,52 +59,22 @@ func GetAuthCodeURL(state string) string {
 func ExchangeAndGetUser(ctx context.Context, code string) (*GitHubUser, error) {
 	oauthCfg := newGithubOAuthConfig()
 
-	// 创建带代理的 HTTP 客户端
-	proxyURL := configs.GetConfig().GithubOAuthConfig.ProxyURL
-	var httpClient *http.Client
-	if proxyURL != "" {
-		proxy, err := url.Parse(proxyURL)
-		if err == nil {
-			transport := &http.Transport{
-				Proxy: http.ProxyURL(proxy),
-			}
-			httpClient = &http.Client{Transport: transport}
-		}
-	}
-	if httpClient == nil {
-		httpClient = &http.Client{}
-	}
-
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, httpClient)
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, newGitHubHTTPClient())
 
 	token, err := oauthCfg.Exchange(ctx, code)
 	if err != nil {
 		return nil, fmt.Errorf("换取 GitHub 令牌失败: %w", err)
 	}
 
-	// 创建带代理和 token 的客户端用于 API 请求
-	tokenSource := oauth2.StaticTokenSource(token)
-	apiClient := oauth2.NewClient(ctx, tokenSource)
-	// 保留代理设置
-	if proxyURL != "" {
-		proxy, err := url.Parse(proxyURL)
-		if err == nil {
-			apiClient.Transport = &oauth2.Transport{
-				Source: tokenSource,
-				Base: &http.Transport{
-					Proxy: http.ProxyURL(proxy),
-				},
-			}
-		}
-	}
+	apiClient := oauth2.NewClient(ctx, oauth2.StaticTokenSource(token))
 
-	user, err := fetchGitHubUser(apiClient)
+	user, err := fetchGitHubUser(ctx, apiClient)
 	if err != nil {
 		return nil, err
 	}
 
 	if user.Email == "" {
-		email, err := fetchPrimaryEmail(apiClient)
+		email, err := fetchPrimaryEmail(ctx, apiClient)
 		if err != nil {
 			return nil, err
 		}
@@ -121,8 +84,9 @@ func ExchangeAndGetUser(ctx context.Context, code string) (*GitHubUser, error) {
 	return user, nil
 }
 
-func fetchGitHubUser(client *http.Client) (*GitHubUser, error) {
-	resp, err := client.Get("https://api.github.com/user")
+// fetchGitHubUser 查询 GitHub 用户信息。
+func fetchGitHubUser(ctx context.Context, client *http.Client) (*GitHubUser, error) {
+	resp, err := getOAuthResource(ctx, client, "https://api.github.com/user")
 	if err != nil {
 		return nil, fmt.Errorf("请求 GitHub 用户信息失败: %w", err)
 	}
@@ -147,8 +111,9 @@ func fetchGitHubUser(client *http.Client) (*GitHubUser, error) {
 	return &user, nil
 }
 
-func fetchPrimaryEmail(client *http.Client) (string, error) {
-	resp, err := client.Get("https://api.github.com/user/emails")
+// fetchPrimaryEmail 查询 GitHub 用户的首选邮箱。
+func fetchPrimaryEmail(ctx context.Context, client *http.Client) (string, error) {
+	resp, err := getOAuthResource(ctx, client, "https://api.github.com/user/emails")
 	if err != nil {
 		return "", fmt.Errorf("请求 GitHub 邮箱列表失败: %w", err)
 	}
@@ -182,4 +147,13 @@ func fetchPrimaryEmail(client *http.Client) (string, error) {
 	}
 
 	return "", nil
+}
+
+// getOAuthResource 使用登录请求的上下文查询 OAuth 用户资源。
+func getOAuthResource(ctx context.Context, client *http.Client, endpoint string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(req)
 }

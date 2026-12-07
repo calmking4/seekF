@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/zlog"
 	"time"
 )
@@ -14,11 +15,11 @@ import (
 // retrievalHTTPClient 复用知识库调用模型接口的HTTP连接。
 var retrievalHTTPClient = &http.Client{
 	Timeout: 60 * time.Second,
-	Transport: &http.Transport{
+	Transport: observability.TraceHTTPTransport(&http.Transport{
 		MaxIdleConns:        50,
 		IdleConnTimeout:     90 * time.Second,
 		MaxIdleConnsPerHost: 5,
-	},
+	}),
 }
 
 // maxBatchSize 单次批量请求的最大文本数量

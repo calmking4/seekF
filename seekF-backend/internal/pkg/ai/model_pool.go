@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/zlog"
 
 	"github.com/cloudwego/eino-ext/components/model/openai"
@@ -32,13 +34,15 @@ func InitModelPool(ctx context.Context) error {
 	cfg := conf.AIModelConfig
 
 	pool := &ModelPool{}
+	httpClient := &http.Client{Transport: observability.TraceHTTPTransport(nil)}
 	var initErrors []error
 
 	if cfg.DeepseekApiKey != "" {
 		ds, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
-			APIKey:  cfg.DeepseekApiKey,
-			Model:   cfg.DeepseekModel,
-			BaseURL: cfg.DeepseekUrl,
+			APIKey:     cfg.DeepseekApiKey,
+			Model:      cfg.DeepseekModel,
+			BaseURL:    cfg.DeepseekUrl,
+			HTTPClient: httpClient,
 		})
 		if err != nil {
 			initErrors = append(initErrors, fmt.Errorf("初始化deepseek模型失败: %w", err))
@@ -50,9 +54,10 @@ func InitModelPool(ctx context.Context) error {
 
 	if cfg.QwenApiKey != "" {
 		qw, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
-			APIKey:  cfg.QwenApiKey,
-			Model:   cfg.QwenModel,
-			BaseURL: cfg.QwenBaseUrl,
+			APIKey:     cfg.QwenApiKey,
+			Model:      cfg.QwenModel,
+			BaseURL:    cfg.QwenBaseUrl,
+			HTTPClient: httpClient,
 		})
 		if err != nil {
 			initErrors = append(initErrors, fmt.Errorf("初始化qwen模型失败: %w", err))
@@ -64,9 +69,10 @@ func InitModelPool(ctx context.Context) error {
 
 	if cfg.GlmApiKey != "" {
 		gm, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
-			APIKey:  cfg.GlmApiKey,
-			Model:   cfg.GlmModel,
-			BaseURL: cfg.GlmBaseUrl,
+			APIKey:     cfg.GlmApiKey,
+			Model:      cfg.GlmModel,
+			BaseURL:    cfg.GlmBaseUrl,
+			HTTPClient: httpClient,
 		})
 		if err != nil {
 			initErrors = append(initErrors, fmt.Errorf("初始化glm模型失败: %w", err))
@@ -78,9 +84,10 @@ func InitModelPool(ctx context.Context) error {
 
 	if cfg.GlmApiKey != "" && cfg.Glm4vModel != "" {
 		g4v, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
-			APIKey:  cfg.GlmApiKey,
-			Model:   cfg.Glm4vModel,
-			BaseURL: cfg.GlmBaseUrl,
+			APIKey:     cfg.GlmApiKey,
+			Model:      cfg.Glm4vModel,
+			BaseURL:    cfg.GlmBaseUrl,
+			HTTPClient: httpClient,
 		})
 		if err != nil {
 			initErrors = append(initErrors, fmt.Errorf("初始化glm-4.6v模型失败: %w", err))
@@ -92,9 +99,10 @@ func InitModelPool(ctx context.Context) error {
 
 	if cfg.QwenLocalBaseUrl != "" {
 		ql, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
-			APIKey:  cfg.QwenLocalApiKey,
-			Model:   cfg.QwenLocalModel,
-			BaseURL: cfg.QwenLocalBaseUrl,
+			APIKey:     cfg.QwenLocalApiKey,
+			Model:      cfg.QwenLocalModel,
+			BaseURL:    cfg.QwenLocalBaseUrl,
+			HTTPClient: httpClient,
 		})
 		if err != nil {
 			initErrors = append(initErrors, fmt.Errorf("初始化qwen-local模型失败: %w", err))

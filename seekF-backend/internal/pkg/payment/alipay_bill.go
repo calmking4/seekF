@@ -43,9 +43,10 @@ func AlipayBillRefund(ctx context.Context, cfg configs.AlipayConfig, day time.Ti
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("构造支付宝账单请求失败")
 	}
-	client := &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+	client := *alipayHTTPClient
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return fmt.Errorf("支付宝账单下载不允许跳转")
-	}}
+	}
 	response, err := client.Do(req)
 	if err != nil {
 		return decimal.Zero, fmt.Errorf("下载支付宝账单失败")

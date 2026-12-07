@@ -9,7 +9,6 @@ import (
 	"seekF-backend/internal/configs"
 	"seekF-backend/internal/pkg/constants"
 	"strings"
-	"time"
 )
 
 // AlipayTransferResult 经过RSA2验签的转账提交或查询结果。
@@ -58,7 +57,9 @@ func AlipayTransfer(ctx context.Context, cfg configs.AlipayConfig, no, amount st
 		return nil, fmt.Errorf("构造转账请求失败")
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
-	response, err := (&http.Client{Timeout: 12 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	client := *alipayHTTPClient
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	response, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("转账渠道网络异常，请按原单号查询")
 	}

@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/zlog"
 
 	"github.com/elastic/go-elasticsearch/v8"
@@ -27,7 +29,14 @@ func InitES(ctx context.Context) error {
 		return fmt.Errorf("配置未初始化，无法初始化ES")
 	}
 	if ESClient == nil {
-		esCfg := elasticsearch.Config{Addresses: strings.Split(cfg.ESConfig.Addresses, ",")}
+		baseTransport, ok := http.DefaultTransport.(*http.Transport)
+		if !ok {
+			return fmt.Errorf("无法复制 Elasticsearch 默认 HTTP Transport")
+		}
+		esCfg := elasticsearch.Config{
+			Addresses: strings.Split(cfg.ESConfig.Addresses, ","),
+			Transport: observability.TraceHTTPTransport(baseTransport.Clone()),
+		}
 		if cfg.ESConfig.Username != "" {
 			esCfg.Username = cfg.ESConfig.Username
 			esCfg.Password = cfg.ESConfig.Password

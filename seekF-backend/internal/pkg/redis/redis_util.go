@@ -9,14 +9,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
 )
 
 var redisClient *redis.Client
 var ctx = context.Background()
 
-// InitRedis 显式创建Redis连接池并校验连接与认证。
-func InitRedis(initCtx context.Context) error {
+// InitRedis 创建Redis连接池，并按调用方提供的规则过滤命令Span。
+func InitRedis(initCtx context.Context, skipCommandTrace func(redis.Cmder) bool) error {
 	initCtx, cancel := context.WithTimeout(initCtx, 5*time.Second)
 	defer cancel()
 	if redisClient != nil {
@@ -39,6 +40,16 @@ func InitRedis(initCtx context.Context) error {
 		// 让即时探测传入的截止时间约束网络读写，既有后台上下文调用保持原行为。
 		ContextTimeoutEnabled: true,
 	})
+	if err := redisotel.InstrumentTracing(redisClient,
+		redisotel.WithDBStatement(false),
+		redisotel.WithCallerEnabled(false),
+		redisotel.WithDialFilter(true),
+		redisotel.WithCommandFilter(func(cmd redis.Cmder) bool {
+			return redisotel.DefaultCommandFilter(cmd) || (skipCommandTrace != nil && skipCommandTrace(cmd))
+		}),
+	); err != nil {
+		zlog.Warn(initCtx, "注册Redis链路追踪失败: "+err.Error())
+	}
 	return Ping(initCtx)
 }
 
@@ -61,7 +72,8 @@ func SetKeyEx(key string, value string, timeout time.Duration) error {
 
 // GetKey 获取指定键的值
 func GetKey(requestCtx context.Context, key string) (string, error) {
-	value, err := redisClient.Get(ctx, key).Result()
+	// 沿用独立的 Redis 读操作生命周期，同时保留调用方的 Span。
+	value, err := redisClient.Get(context.WithoutCancel(requestCtx), key).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			zlog.Info(requestCtx, "该key不存在")

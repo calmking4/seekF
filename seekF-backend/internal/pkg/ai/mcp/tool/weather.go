@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/zlog"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -16,7 +17,8 @@ import (
 
 // 复用连接，降低心知天气请求 TLS 握手开销
 var seniverseHTTPClient = &http.Client{
-	Timeout: 10 * time.Second,
+	Timeout:   10 * time.Second,
+	Transport: observability.TraceHTTPTransport(nil),
 }
 
 type WeatherTool struct {

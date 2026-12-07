@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 )
 
 // MaxAudioBytes 为30秒PCM录音及44字节WAV文件头的最大大小。
 const MaxAudioBytes = 44 + 16000*2*30
+
+var asrHTTPClient = &http.Client{Timeout: 60 * time.Second, Transport: observability.TraceHTTPTransport(nil)}
 
 // ValidateRecording 校验浏览器生成的单声道、16kHz、16位PCM WAV，最多30秒。
 func ValidateRecording(audio []byte) error {
@@ -50,7 +53,7 @@ func Transcribe(ctx context.Context, audio []byte) (*StreamResult, error) {
 	if key == "" || baseURL == "" {
 		return nil, fmt.Errorf("语音识别服务未配置，请配置GLM接口地址和密钥")
 	}
-	return transcribe(ctx, &http.Client{Timeout: 60 * time.Second}, strings.TrimRight(baseURL, "/")+"/audio/transcriptions", key, model, audio)
+	return transcribe(ctx, asrHTTPClient, strings.TrimRight(baseURL, "/")+"/audio/transcriptions", key, model, audio)
 }
 
 // resolveConfig 获取ASR模型配置，复用GLM接口地址和密钥。

@@ -10,8 +10,11 @@ import (
 	"time"
 
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/zlog"
 )
+
+var ttsHTTPClient = &http.Client{Timeout: 3 * time.Minute, Transport: observability.TraceHTTPTransport(nil)}
 
 // ttsRequest TTS请求，启用 stream 时 API 以 SSE + base64 返回 PCM
 type ttsRequest struct {
@@ -66,8 +69,7 @@ func Synthesize(ctx context.Context, content string, voice string) (*StreamResul
 	req.Header.Set("Authorization", "Bearer "+cfg.GlmApiKey)
 
 	// 使用带超时的 HTTP 客户端，避免无限等待
-	client := &http.Client{Timeout: 3 * time.Minute}
-	resp, err := client.Do(req)
+	resp, err := ttsHTTPClient.Do(req)
 	if err != nil {
 		zlog.Error(ctx, "TTS API调用失败: "+err.Error())
 		return nil, fmt.Errorf("调用TTS服务失败")

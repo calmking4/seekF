@@ -13,8 +13,10 @@ import (
 
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss/credentials"
+	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss/transport"
 
 	"seekF-backend/internal/configs"
+	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/util"
 )
 
@@ -78,10 +80,13 @@ func initOSSClient() {
 	}
 
 	provider := credentials.NewStaticCredentialsProvider(accessKeyID, accessKeySecret)
+	httpClient := transport.NewHttpClient(&transport.Config{})
+	httpClient.Transport = observability.TraceHTTPTransport(httpClient.Transport)
 
 	ossCfg := oss.LoadDefaultConfig().
 		WithCredentialsProvider(provider).
-		WithRegion(region)
+		WithRegion(region).
+		WithHttpClient(httpClient)
 
 	ossClient = oss.NewClient(ossCfg)
 	ossBucketName = bucketName
