@@ -14,10 +14,12 @@ import (
 
 // DiscoverOutboxDAO 负责事件及当前帖子查询，事务由Service管理。
 type DiscoverOutboxDAO interface {
-	// 保存搜索同步及可选的新帖分发事件，目标由Service决定并使用同一事务。
-	Create(ctx context.Context, post *models.DiscoverPost, distribute bool) error
+	// 保存文字搜索同步及Service指定的关注分发和图片索引事件。
+	Create(ctx context.Context, post *models.DiscoverPost, distribute, syncImages bool) error
 	// 返回到期的待投递或长时间未处理事件，后续仍须加锁复核。
 	ListDue(ctx context.Context, limit int) ([]models.DiscoverOutbox, error)
+	// 查询到期的图片索引任务。
+	ListDueImages(ctx context.Context, limit int) ([]models.DiscoverOutbox, error)
 	// 在事务内锁定事件，投递器跳过其他实例正在处理的行。
 	LockEvent(ctx context.Context, id int64, skipLocked bool) (*models.DiscoverOutbox, error)
 	// 保存事件投递、重试或处理状态。
@@ -40,8 +42,8 @@ func NewDiscoverOutboxDAO(database *gorm.DB) DiscoverOutboxDAO {
 	return &DiscoverOutboxDAOImpl{db: database}
 }
 
-// Create 保存搜索同步及可选的新帖分发事件，目标由Service决定并使用同一事务。
-func (d *DiscoverOutboxDAOImpl) Create(ctx context.Context, post *models.DiscoverPost, distribute bool) error {
+// Create 保存文字搜索同步及Service指定的关注分发和图片索引事件。
+func (d *DiscoverOutboxDAOImpl) Create(ctx context.Context, post *models.DiscoverPost, distribute, syncImages bool) error {
 	now := time.Now()
 	event := models.DiscoverOutbox{
 		PostUuid:      post.Uuid,
@@ -52,6 +54,13 @@ func (d *DiscoverOutboxDAOImpl) Create(ctx context.Context, post *models.Discove
 	}
 	if err := d.db.WithContext(ctx).Create(&event).Error; err != nil {
 		return err
+	}
+	if syncImages {
+		event.Id = 0
+		event.Target = constants.DiscoverTargetImageSearch
+		if err := d.db.WithContext(ctx).Create(&event).Error; err != nil {
+			return err
+		}
 	}
 	if !distribute {
 		return nil
@@ -66,6 +75,15 @@ func (d *DiscoverOutboxDAOImpl) Create(ctx context.Context, post *models.Discove
 func (d *DiscoverOutboxDAOImpl) ListDue(ctx context.Context, limit int) ([]models.DiscoverOutbox, error) {
 	var events []models.DiscoverOutbox
 	err := d.db.WithContext(ctx).Where("target = ? AND status IN (0,1) AND next_attempt_at <= ?", constants.DiscoverTargetSearch, time.Now()).Order("next_attempt_at ASC,id ASC").Limit(limit).Find(&events).Error
+	return events, err
+}
+
+// ListDueImages 查询到期的图片索引任务。
+func (d *DiscoverOutboxDAOImpl) ListDueImages(ctx context.Context, limit int) ([]models.DiscoverOutbox, error) {
+	var events []models.DiscoverOutbox
+	err := d.db.WithContext(ctx).
+		Where("target = ? AND status = ? AND next_attempt_at <= ?", constants.DiscoverTargetImageSearch, constants.DiscoverEventPending, time.Now()).
+		Order("next_attempt_at ASC,id ASC").Limit(limit).Find(&events).Error
 	return events, err
 }
 

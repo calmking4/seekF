@@ -149,3 +149,8 @@ frontendRedirectURL = "http://localhost/oauth/gitee/callback"
 [discoverFeedConfig]
 followerThreshold = 500
 retentionDays = 30
+
+[discoverImageSearchConfig]
+collection = "discover_image_v1"
+model = "qwen3-vl-embedding"
+embeddingUrl = "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding"

@@ -124,6 +124,7 @@ func (c *AIChatController) StartGeneration(ctx *gin.Context) {
 			return
 		}
 		req.ImageURL = result.URL
+		req.ImageObjectKey = result.ObjectKey
 	}
 	info, err := c.aiChatService.StartMessageStream(ctx.Request.Context(), ctx.GetString("Uuid"), req)
 	if err != nil {

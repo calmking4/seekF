@@ -142,6 +142,7 @@ func (s *AdminService) ReviewDiscoverPost(ctx context.Context, adminId string, r
 		if !allowed {
 			return fmt.Errorf("当前状态不能执行此审核操作，请刷新列表")
 		}
+		wasImageIndexable := post.CanIndexImages()
 		post.Status = req.Status
 		post.ReviewNote = req.Note
 		post.Version++
@@ -174,7 +175,7 @@ func (s *AdminService) ReviewDiscoverPost(ctx context.Context, adminId string, r
 		if err := dao.SavePost(ctx, post); err != nil {
 			return err
 		}
-		return userdao.NewDiscoverOutboxDAO(tx).Create(ctx, post, post.Status == constants.DiscoverPostPublished && post.Visibility == 0)
+		return userdao.NewDiscoverOutboxDAO(tx).Create(ctx, post, post.Status == constants.DiscoverPostPublished && post.Visibility == 0, wasImageIndexable || post.CanIndexImages())
 	})
 	if err == nil {
 		zlog.Info(ctx, fmt.Sprintf("管理员审核帖子成功，管理员=%s，帖子=%s，原版本=%d，目标状态=%d", adminId, req.PostUuid, req.Version, req.Status))

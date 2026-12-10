@@ -71,6 +71,27 @@ const (
 	DiscoverTargetSearch int8 = 0
 	// 关注收件箱分发目标。
 	DiscoverTargetFeed int8 = 1
+	// 帖子图片索引同步目标。
+	DiscoverTargetImageSearch int8 = 2
+)
+
+// 帖子图片向量索引与搜索限制。
+const (
+	DiscoverImageVectorSize = 1024
+	// 图片索引集合保留的模型标识点，媒体ID从1开始。
+	DiscoverImageModelPointID uint64 = 0
+	// 无模型标识的历史集合使用的初始模型。
+	DiscoverImageLegacyModel = "qwen3-vl-embedding"
+	// 已编码资源向量的缓存有效期。
+	DiscoverImageVectorCacheTTL = 7 * 24 * time.Hour
+	DiscoverImageQueryMaxBytes  = 10 * 1024 * 1024
+	DiscoverImageMaxPixels      = 32 * 1000 * 1000
+	DiscoverImageCandidateLimit = 100
+	DiscoverImageResultLimit    = 20
+	// AI聊天当前服务端上传并保存的图片类型，允许后续按会话引用。
+	DiscoverSearchChatImageType = "ai_image"
+	// 首版余弦分数下限，样本验收后标定。
+	DiscoverImageMinScore float32 = 0.65
 )
 
 // 关注流默认分发策略。

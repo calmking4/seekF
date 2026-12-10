@@ -63,7 +63,8 @@ MCP 是后端与工具服务之间的通信协议。主服务启动独立的 `cm
 | `get_weather` | 查询天气 | `location` |
 | `get_exchange_rate` | 查询汇率 | `base_currency`、`target_currency` |
 | `web_search` | 通过 Tavily 搜索网页 | `query` |
-| `get_discover_posts` | 查询平台帖子 | `keyword`、`limit` |
+| `search_discover_posts_by_text` | 按文字搜索平台帖子 | `keyword`、`limit` |
+| `search_discover_posts_by_image` | 按聊天图片搜索平台帖子 | 聊天后端提供图片附件 |
 
 关闭“联网搜索”只会从本轮工具列表中移除 `web_search`，其他工具仍可使用。帖子工具的用户身份由后端注入，用于过滤当前用户不能访问的内容。
 

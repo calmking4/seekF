@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"seekF-backend/internal/pkg/constants"
+
 	"gorm.io/gorm"
 )
 
@@ -40,4 +42,10 @@ type DiscoverPost struct {
 // TableName 返回发现页帖子表名。
 func (DiscoverPost) TableName() string {
 	return "discover_post"
+}
+
+// CanIndexImages 判断帖子配图是否可用于公开图片搜索。
+func (post *DiscoverPost) CanIndexImages() bool {
+	return post != nil && !post.DeletedAt.Valid && post.Status == constants.DiscoverPostPublished &&
+		post.Visibility == 0 && post.MediaType == 0 && post.SupportOnly == 0
 }

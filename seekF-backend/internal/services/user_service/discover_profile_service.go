@@ -3,11 +3,13 @@ package userservice
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
 	userdao "seekF-backend/internal/dao/user_dao"
 	"seekF-backend/internal/models"
+	"seekF-backend/internal/pkg/ai/img_search"
 	"seekF-backend/internal/pkg/constants"
 	"seekF-backend/internal/pkg/zlog"
 )
@@ -16,6 +18,8 @@ import (
 type DiscoverProfileService interface {
 	// 搜索帖子（ES全文搜索）
 	SearchPosts(ctx context.Context, userId string, keyword string, page, pageSize int) ([]PostInfo, int64, error)
+	// 按图片检索当前用户可见的帖子。
+	SearchImage(ctx context.Context, userId string, image io.Reader) ([]PostInfo, error)
 	// 获取用户主页信息
 	GetUserProfile(ctx context.Context, profileUserId, currentUserId string, page, pageSize int) (*UserProfileInfo, error)
 }
@@ -102,6 +106,24 @@ func (s *DiscoverProfileServiceImpl) SearchPosts(ctx context.Context, userId, ke
 		return nil, 0, err
 	}
 	return buildPostInfoList(ctx, s.discoverDAO, s.userInfoDAO, s.blockDAO, userId, posts, total)
+}
+
+// SearchImage 搜索可见的相似配图并组装发现页帖子卡片。
+func (s *DiscoverProfileServiceImpl) SearchImage(ctx context.Context, userId string, image io.Reader) ([]PostInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
+	defer cancel()
+	matches, err := imgsearch.SearchPosts(ctx, userId, image, s.discoverDAO, s.blockDAO)
+	if err != nil {
+		return nil, err
+	}
+	posts := make([]models.DiscoverPost, 0, len(matches))
+	matched := make(map[int64]userdao.DiscoverMediaInfo, len(matches))
+	for _, match := range matches {
+		posts = append(posts, match.Post)
+		matched[match.Post.Id] = match.Media
+	}
+	items, _, err := buildPostInfoListWithMedia(ctx, s.discoverDAO, s.userInfoDAO, s.blockDAO, userId, posts, int64(len(posts)), matched)
+	return items, err
 }
 
 // GetUserProfile 查询用户主页及帖子列表。

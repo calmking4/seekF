@@ -2,6 +2,7 @@ package userresp
 
 // PostItem 帖子列表信息及首个媒体的像素尺寸。
 type PostItem struct {
+	MatchedMediaId   int64    `json:"matched_media_id,omitempty"`
 	IsUnavailable    bool     `json:"is_unavailable"` // 失效收藏仅展示占位，不能打开或互动。
 	IsBlockedBy      bool     `json:"is_blocked_by"`
 	ReviewNote       string   `json:"review_note,omitempty"`

@@ -6,6 +6,8 @@ import (
 
 	userreq "seekF-backend/internal/dto/user/user_req"
 	userresp "seekF-backend/internal/dto/user/user_resp"
+	"seekF-backend/internal/pkg/ai/img_search"
+	"seekF-backend/internal/pkg/constants"
 	"seekF-backend/internal/pkg/resp"
 	"seekF-backend/internal/pkg/zlog"
 	userservice "seekF-backend/internal/services/user_service"
@@ -199,35 +201,75 @@ func (c *DiscoverController) SearchPosts(ctx *gin.Context) {
 		return
 	}
 
-	var items []userresp.PostItem
+	resp.Success(ctx, "搜索成功", userresp.ListPostsRespond{List: discoverSearchItems(posts), Total: total})
+}
+
+// SearchPostsByImage 接收单张上传图片并返回最相似的可见帖子。
+func (c *DiscoverController) SearchPostsByImage(ctx *gin.Context) {
+	ctx.Header("Cache-Control", "no-store")
+	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, constants.DiscoverImageQueryMaxBytes+(64<<10))
+	file, err := ctx.FormFile("image")
+	if err != nil {
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			resp.Error(ctx, imgsearch.ErrInvalidEmbeddingImage.Error(), http.StatusRequestEntityTooLarge)
+		} else {
+			resp.Error(ctx, "请选择要搜索的图片", http.StatusBadRequest)
+		}
+		return
+	}
+	if file.Size > constants.DiscoverImageQueryMaxBytes {
+		resp.Error(ctx, imgsearch.ErrInvalidEmbeddingImage.Error(), http.StatusRequestEntityTooLarge)
+		return
+	}
+	image, err := file.Open()
+	if err != nil {
+		resp.Error(ctx, "读取搜索图片失败", http.StatusBadRequest)
+		return
+	}
+	defer image.Close()
+	posts, err := c.discoverProfileService.SearchImage(ctx.Request.Context(), ctx.GetString("Uuid"), image)
+	if err != nil {
+		if errors.Is(err, imgsearch.ErrInvalidEmbeddingImage) {
+			resp.Error(ctx, err.Error(), http.StatusBadRequest)
+			return
+		}
+		zlog.Error(ctx.Request.Context(), "按图搜索帖子失败: "+err.Error())
+		resp.Error(ctx, "图片搜索暂不可用，请稍后重试", http.StatusServiceUnavailable)
+		return
+	}
+	resp.Success(ctx, "搜索成功", userresp.ListPostsRespond{List: discoverSearchItems(posts), Total: int64(len(posts))})
+}
+
+// discoverSearchItems 将文字和图片搜索结果转换为统一的卡片响应。
+func discoverSearchItems(posts []userservice.PostInfo) []userresp.PostItem {
+	items := make([]userresp.PostItem, 0, len(posts))
 	for _, p := range posts {
 		items = append(items, userresp.PostItem{
 			IsBlockedBy: p.IsBlockedBy, SupportOnly: p.SupportOnly, CanPlay: p.CanPlay, LockReason: p.LockReason, SupportExpiresAt: p.SupportExpiresAt, Visibility: p.Visibility, Version: p.Version,
-			Uuid:         p.Uuid,
-			UserId:       p.UserId,
-			Nickname:     p.Nickname,
-			Avatar:       p.Avatar,
-			Title:        p.Title,
-			Content:      p.Content,
-			MediaType:    p.MediaType,
-			CoverUrl:     p.CoverUrl,
-			Tags:         p.Tags,
-			FirstUrl:     p.FirstUrl,
-			Width:        p.Width,
-			Height:       p.Height,
-			LikeCount:    p.LikeCount,
-			CommentCount: p.CommentCount,
-			CollectCount: p.CollectCount,
-			IsLiked:      p.IsLiked,
-			IsCollected:  p.IsCollected,
-			CreatedAt:    p.CreatedAt,
+			MatchedMediaId: p.MatchedMediaId,
+			Uuid:           p.Uuid,
+			UserId:         p.UserId,
+			Nickname:       p.Nickname,
+			Avatar:         p.Avatar,
+			Title:          p.Title,
+			Content:        p.Content,
+			MediaType:      p.MediaType,
+			CoverUrl:       p.CoverUrl,
+			Tags:           p.Tags,
+			FirstUrl:       p.FirstUrl,
+			Width:          p.Width,
+			Height:         p.Height,
+			LikeCount:      p.LikeCount,
+			CommentCount:   p.CommentCount,
+			CollectCount:   p.CollectCount,
+			IsLiked:        p.IsLiked,
+			IsCollected:    p.IsCollected,
+			CreatedAt:      p.CreatedAt,
 		})
 	}
 
-	resp.Success(ctx, "搜索成功", userresp.ListPostsRespond{
-		List:  items,
-		Total: total,
-	})
+	return items
 }
 
 // ListLikedPosts 获取用户点赞的帖子列表

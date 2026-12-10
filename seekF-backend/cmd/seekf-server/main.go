@@ -100,6 +100,9 @@ func main() {
 	// 启动发现页Outbox投递器
 	userservice.StartDiscoverPublisher()
 
+	// 启动帖子图片索引同步
+	userservice.StartDiscoverImageIndexer(ctx)
+
 	// 初始化并启动关注分发Kafka消费者，Redis写入及事件状态提交完成后提交位点。
 	userservice.InitDiscoverFeedConsumer()
 	userservice.StartDiscoverFeedConsumer()

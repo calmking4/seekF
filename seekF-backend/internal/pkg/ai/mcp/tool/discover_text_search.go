@@ -16,6 +16,7 @@ import (
 
 // DiscoverPostItem 帖子结构化数据（供前端渲染）
 type DiscoverPostItem struct {
+	IsUnavailable    bool     `json:"is_unavailable,omitempty"`
 	IsBlockedBy      bool     `json:"is_blocked_by"`
 	SupportOnly      int8     `json:"support_only"`
 	CanPlay          bool     `json:"can_play"`
@@ -31,26 +32,30 @@ type DiscoverPostItem struct {
 	Tags             []string `json:"tags"`
 	LikeCount        int      `json:"like_count"`
 	CommentCount     int      `json:"comment_count"`
+	MatchedMediaId   int64    `json:"matched_media_id,omitempty"`
 }
 
-// DiscoverPostsTool 查询平台发现页帖子的 MCP 工具
-type DiscoverPostsTool struct {
+// DiscoverTextSearchToolName 是按文字搜索平台帖子的工具名称。
+const DiscoverTextSearchToolName = "search_discover_posts_by_text"
+
+// DiscoverTextSearchTool 按文字搜索公开帖子。
+type DiscoverTextSearchTool struct {
 	discoverDAO userdao.DiscoverDAO
 	userInfoDAO userdao.UserInfoDAO
 }
 
-// NewDiscoverPostsTool 创建帖子查询工具实例
-func NewDiscoverPostsTool() *DiscoverPostsTool {
-	return &DiscoverPostsTool{
+// NewDiscoverTextSearchTool 创建文字搜帖工具。
+func NewDiscoverTextSearchTool() *DiscoverTextSearchTool {
+	return &DiscoverTextSearchTool{
 		discoverDAO: userdao.NewDiscoverDAO(db.GormDB),
 		userInfoDAO: userdao.NewUserInfoDAO(db.GormDB),
 	}
 }
 
-// GetDiscoverPostsTool 获取帖子查询工具定义
-func (t *DiscoverPostsTool) GetDiscoverPostsTool() mcp.Tool {
+// GetDiscoverTextSearchTool 获取文字搜帖工具定义。
+func (t *DiscoverTextSearchTool) GetDiscoverTextSearchTool() mcp.Tool {
 	return mcp.NewTool(
-		"get_discover_posts",
+		DiscoverTextSearchToolName,
 		mcp.WithDescription("查询平台发现页的帖子。当用户询问有什么新鲜帖子、推荐帖子、社区动态、特定话题/标签的帖子时使用此工具。搜索会同时匹配帖子标题、正文内容和标签。"),
 		mcp.WithString("keyword",
 			mcp.Description("搜索关键词，会匹配帖子标题、正文和标签。如：'旅行'、'美食'、'编程'。留空则返回最新帖子。"),
@@ -61,12 +66,15 @@ func (t *DiscoverPostsTool) GetDiscoverPostsTool() mcp.Tool {
 	)
 }
 
-// HandleDiscoverPostsRequest 处理帖子查询请求
-// 返回 TextContent（文本摘要给 AI）+ EmbeddedResource（结构化 JSON 给前端）
-func (t *DiscoverPostsTool) HandleDiscoverPostsRequest(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+// HandleDiscoverTextSearchRequest 查询匹配文字的帖子并返回摘要和结构化卡片。
+func (t *DiscoverTextSearchTool) HandleDiscoverTextSearchRequest(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	arguments, ok := request.Params.Arguments.(map[string]any)
 	if !ok {
 		return mcp.NewToolResultText("参数解析失败"), nil
+	}
+	viewer, _ := arguments["_viewer_id"].(string)
+	if viewer == "" {
+		return mcp.NewToolResultText("缺少用户身份，无法查询帖子"), nil
 	}
 
 	// 解析 keyword 参数
@@ -92,15 +100,10 @@ func (t *DiscoverPostsTool) HandleDiscoverPostsRequest(ctx context.Context, requ
 		}
 	}
 
-	// 查询帖子
-	viewer, _ := arguments["_viewer_id"].(string)
-	if viewer == "" {
-		return mcp.NewToolResultText("缺少用户身份，无法查询帖子"), nil
-	}
 	posts, _, err := t.discoverDAO.SearchPostsPage(ctx, keyword, 1, limit, viewer)
 	if err != nil {
 		zlog.Error(ctx, "搜索帖子失败: "+err.Error())
-		return mcp.NewToolResultText("查询帖子失败: " + err.Error()), nil
+		return mcp.NewToolResultText("查询帖子失败，请稍后重试"), nil
 	}
 
 	if len(posts) == 0 {

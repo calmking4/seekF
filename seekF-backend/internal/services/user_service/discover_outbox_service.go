@@ -8,13 +8,18 @@ import (
 	"strconv"
 	"time"
 
+	"seekF-backend/internal/configs"
 	userdao "seekF-backend/internal/dao/user_dao"
 	"seekF-backend/internal/models"
+	"seekF-backend/internal/pkg/ai/img_search"
 	"seekF-backend/internal/pkg/constants"
 	"seekF-backend/internal/pkg/db"
 	mykafka "seekF-backend/internal/pkg/kafka"
+	redispkg "seekF-backend/internal/pkg/redis"
+	"seekF-backend/internal/pkg/upload/oss"
 	"seekF-backend/internal/pkg/zlog"
 
+	"github.com/qdrant/go-client/qdrant"
 	"github.com/segmentio/kafka-go"
 	"gorm.io/gorm"
 )
@@ -309,4 +314,196 @@ func StartDiscoverConsumer() {
 		return
 	}
 	go discoverCons.consume(context.Background())
+}
+
+// StartDiscoverImageIndexer 消费帖子变更产生的图片索引任务。
+func StartDiscoverImageIndexer(ctx context.Context) {
+	cfg := configs.GetConfig()
+	collection := cfg.DiscoverImageSearchConfig.Collection
+	if cfg.AIModelConfig.QwenApiKey == "" || collection == "" {
+		return
+	}
+	go func() {
+		var collectionReady bool
+		for ctx.Err() == nil {
+			err := db.GormDB.WithContext(ctx).Connection(func(conn *gorm.DB) error {
+				// 单个工作实例消费，限制后台任务对百炼在线查询配额的占用。
+				const lock = "seekf_discover_image_index"
+				var acquired int
+				if err := conn.Raw("SELECT GET_LOCK(?, 0)", lock).Scan(&acquired).Error; err != nil || acquired != 1 {
+					return err
+				}
+				defer func() {
+					releaseCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					defer cancel()
+					if err := conn.WithContext(releaseCtx).Exec("DO RELEASE_LOCK(?)", lock).Error; err != nil {
+						zlog.Warn(ctx, "释放图片索引任务锁失败: "+err.Error())
+					}
+				}()
+				dao := userdao.NewDiscoverOutboxDAO(conn)
+				if !collectionReady {
+					indexCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					err := imgsearch.EnsureCollection(indexCtx, collection, cfg.DiscoverImageSearchConfig.Model)
+					cancel()
+					if err != nil {
+						return err
+					}
+					collectionReady = true
+				}
+				events, err := dao.ListDueImages(ctx, 1)
+				if err != nil || len(events) == 0 {
+					return err
+				}
+				event := &events[0]
+				if err := syncDiscoverImages(ctx, conn, dao, event, collection); err != nil {
+					event.Status, event.ProcessedAt = constants.DiscoverEventPending, nil
+					setDiscoverEventFailure(event, err)
+					zlog.Warn(ctx, "同步帖子图片索引失败，postUuid="+event.PostUuid+": "+err.Error())
+					return dao.Save(ctx, event)
+				}
+				return nil
+			})
+			if err != nil && ctx.Err() == nil {
+				zlog.Warn(ctx, "处理图片索引任务失败: "+err.Error())
+			}
+			if !waitDiscoverRetry(ctx, time.Second) {
+				return
+			}
+		}
+	}()
+}
+
+// syncDiscoverImages 在事务外编码图片，并在写索引前锁定帖子复核版本。
+func syncDiscoverImages(ctx context.Context, conn *gorm.DB, dao userdao.DiscoverOutboxDAO, event *models.DiscoverOutbox, collection string) error {
+	post, err := dao.CurrentPost(ctx, event.PostUuid)
+	if err != nil {
+		return err
+	}
+	var points []*qdrant.PointStruct
+	var kept []*qdrant.PointId
+	if post.CanIndexImages() {
+		media, err := userdao.NewDiscoverDAO(conn).FindMediaByPostId(ctx, post.Id)
+		if err != nil {
+			return err
+		}
+		ids := make([]*qdrant.PointId, 0, len(media))
+		for _, item := range media {
+			if item.Type == 0 {
+				ids = append(ids, qdrant.NewIDNum(uint64(item.Id)))
+			}
+		}
+		indexCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		existing, err := db.GetQdrant().GetPointsWithPayload(indexCtx, collection, ids)
+		cancel()
+		if err != nil {
+			return err
+		}
+		indexedAssets := make(map[uint64]int64, len(existing))
+		for _, point := range existing {
+			if point.Payload["post_uuid"].GetStringValue() == post.Uuid {
+				indexedAssets[point.Id.GetNum()] = point.Payload["asset_id"].GetIntegerValue()
+			}
+		}
+		for _, item := range media {
+			if item.Type != 0 {
+				continue
+			}
+			if assetId, ok := indexedAssets[uint64(item.Id)]; ok && assetId == item.AssetId {
+				kept = append(kept, qdrant.NewIDNum(uint64(item.Id)))
+				continue
+			}
+			point, err := encodeDiscoverImage(ctx, item, post.Uuid)
+			if errors.Is(err, imgsearch.ErrInvalidEmbeddingImage) {
+				zlog.Warn(ctx, fmt.Sprintf("跳过无法索引的帖子图片，postUuid=%s，mediaId=%d: %v", post.Uuid, item.Id, err))
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			points = append(points, point)
+			kept = append(kept, point.Id)
+		}
+	}
+	return conn.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txDAO := userdao.NewDiscoverOutboxDAO(tx)
+		current, err := txDAO.CurrentPostForUpdate(ctx, event.PostUuid)
+		if err != nil {
+			return err
+		}
+		if current.CanIndexImages() && (!post.CanIndexImages() || current.Version != post.Version) {
+			return fmt.Errorf("帖子在生成图片向量时发生变更")
+		}
+		if !current.CanIndexImages() {
+			points, kept = nil, nil
+		}
+		indexCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		index := db.GetQdrant()
+		if err := index.UpsertPoints(indexCtx, collection, points); err != nil {
+			return err
+		}
+		filter := &qdrant.Filter{Must: []*qdrant.Condition{qdrant.NewMatchKeyword("post_uuid", event.PostUuid)}}
+		if len(kept) > 0 {
+			filter.MustNot = []*qdrant.Condition{qdrant.NewHasID(kept...)}
+		}
+		if err := index.DeletePointsByFilter(indexCtx, collection, filter); err != nil {
+			return err
+		}
+		now := time.Now()
+		event.Status, event.ProcessedAt, event.LastError = constants.DiscoverEventCompleted, &now, ""
+		return txDAO.Save(ctx, event)
+	})
+}
+
+// encodeDiscoverImage 通过 OSS 读取配图并生成关联帖子和媒体的向量点。
+func encodeDiscoverImage(ctx context.Context, media userdao.DiscoverMediaInfo, postUuid string) (*qdrant.PointStruct, error) {
+	key := oss.ObjectKeyFromURL(media.Url)
+	if !oss.IsCategoryObjectKey(key, oss.DiscoverImage) {
+		return nil, imgsearch.ErrInvalidEmbeddingImage
+	}
+	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
+	defer cancel()
+	vector, err := discoverAssetImageVector(ctx, media.AssetId, key)
+	if err != nil {
+		return nil, err
+	}
+	return &qdrant.PointStruct{
+		Id: qdrant.NewIDNum(uint64(media.Id)), Vectors: qdrant.NewVectors(vector...),
+		Payload: qdrant.NewValueMap(map[string]any{"post_uuid": postUuid, "media_id": media.Id, "asset_id": media.AssetId}),
+	}, nil
+}
+
+// discoverAssetImageVector 复用同模型下已编码的资源向量，缓存不可用时从OSS重新编码。
+func discoverAssetImageVector(ctx context.Context, assetId int64, objectKey string) ([]float32, error) {
+	model := configs.GetConfig().DiscoverImageSearchConfig.Model
+	cacheKey := fmt.Sprintf("discover:image:vector:%s:%d", model, assetId)
+	cache := redispkg.GetClient()
+	if cache != nil && assetId > 0 {
+		cacheCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		data, err := cache.Get(cacheCtx, cacheKey).Bytes()
+		cancel()
+		var vector []float32
+		if err == nil && json.Unmarshal(data, &vector) == nil && len(vector) == constants.DiscoverImageVectorSize {
+			return vector, nil
+		}
+	}
+	source, err := oss.OpenResource(ctx, objectKey, "")
+	if err != nil {
+		return nil, err
+	}
+	defer source.Body.Close()
+	vector, err := imgsearch.EmbedImage(ctx, source.Body)
+	if err != nil {
+		return nil, err
+	}
+	if cache != nil && assetId > 0 {
+		if data, err := json.Marshal(vector); err == nil {
+			cacheCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+			if err := cache.Set(cacheCtx, cacheKey, data, constants.DiscoverImageVectorCacheTTL).Err(); err != nil {
+				zlog.Debug(ctx, "缓存图片向量失败: "+err.Error())
+			}
+			cancel()
+		}
+	}
+	return vector, nil
 }

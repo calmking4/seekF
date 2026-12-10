@@ -108,6 +108,76 @@ func (q *QdrantUtil) EnsureCollection(ctx context.Context, collectionName string
 	return nil
 }
 
+// EnsureDenseCollection 确保只包含单个稠密向量的集合存在。
+func (q *QdrantUtil) EnsureDenseCollection(ctx context.Context, name string, size uint64) error {
+	if q == nil || q.client == nil {
+		return fmt.Errorf("Qdrant客户端未初始化")
+	}
+	exists, err := q.client.CollectionExists(ctx, name)
+	if err != nil || exists {
+		return err
+	}
+	return q.client.CreateCollection(ctx, &qdrant.CreateCollection{
+		CollectionName: name,
+		VectorsConfig:  qdrant.NewVectorsConfig(&qdrant.VectorParams{Size: size, Distance: qdrant.Distance_Cosine}),
+	})
+}
+
+// EnsureKeywordPayloadIndex 为用于精确匹配的载荷字段建立索引。
+func (q *QdrantUtil) EnsureKeywordPayloadIndex(ctx context.Context, collection, field string) error {
+	_, err := q.client.CreateFieldIndex(ctx, &qdrant.CreateFieldIndexCollection{
+		CollectionName: collection, FieldName: field, Wait: qdrant.PtrOf(true),
+		FieldType: qdrant.PtrOf(qdrant.FieldType_FieldTypeKeyword),
+	})
+	return err
+}
+
+// GetPointsWithPayload 读取指定向量点的载荷。
+func (q *QdrantUtil) GetPointsWithPayload(ctx context.Context, collection string, ids []*qdrant.PointId) ([]*qdrant.RetrievedPoint, error) {
+	if q == nil || q.client == nil {
+		return nil, fmt.Errorf("Qdrant客户端未初始化")
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return q.client.Get(ctx, &qdrant.GetPoints{
+		CollectionName: collection, Ids: ids, WithPayload: qdrant.NewWithPayload(true),
+	})
+}
+
+// CountPoints 统计集合中的向量点数量。
+func (q *QdrantUtil) CountPoints(ctx context.Context, collection string) (uint64, error) {
+	return q.client.Count(ctx, &qdrant.CountPoints{CollectionName: collection, Exact: qdrant.PtrOf(true)})
+}
+
+// UpsertPoints 写入向量点并等待生效。
+func (q *QdrantUtil) UpsertPoints(ctx context.Context, collection string, points []*qdrant.PointStruct) error {
+	if len(points) == 0 {
+		return nil
+	}
+	_, err := q.client.Upsert(ctx, &qdrant.UpsertPoints{CollectionName: collection, Wait: qdrant.PtrOf(true), Points: points})
+	return err
+}
+
+// DeletePointsByFilter 删除过滤条件匹配的向量点并等待生效。
+func (q *QdrantUtil) DeletePointsByFilter(ctx context.Context, collection string, filter *qdrant.Filter) error {
+	_, err := q.client.Delete(ctx, &qdrant.DeletePoints{
+		CollectionName: collection, Wait: qdrant.PtrOf(true), Points: qdrant.NewPointsSelectorFilter(filter),
+	})
+	return err
+}
+
+// QueryDensePoints 按余弦相似度查询单向量集合并返回载荷。
+func (q *QdrantUtil) QueryDensePoints(ctx context.Context, collection string, vector []float32, limit uint64, minScore float32, filter *qdrant.Filter) ([]*qdrant.ScoredPoint, error) {
+	if q == nil || q.client == nil {
+		return nil, fmt.Errorf("Qdrant客户端未初始化")
+	}
+	return q.client.Query(ctx, &qdrant.QueryPoints{
+		CollectionName: collection, Query: qdrant.NewQuery(vector...), Limit: &limit,
+		ScoreThreshold: &minScore, Filter: filter, WithPayload: qdrant.NewWithPayload(true),
+	})
+}
+
 // generateChunkID 基于 docUUID 和 chunkIndex 生成确定性 UUID
 func generateChunkID(docUUID string, chunkIndex int) string {
 	// 使用固定的命名空间和 docUUID+index 生成确定性 UUID

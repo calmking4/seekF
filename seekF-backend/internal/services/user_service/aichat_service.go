@@ -30,6 +30,7 @@ import (
 	"seekF-backend/internal/pkg/observability"
 	"seekF-backend/internal/pkg/ratelimit"
 	redispkg "seekF-backend/internal/pkg/redis"
+	"seekF-backend/internal/pkg/upload/oss"
 	"seekF-backend/internal/pkg/util"
 	"seekF-backend/internal/pkg/zlog"
 
@@ -228,7 +229,8 @@ func refreshAIPostSupport(ctx context.Context, userId string, items []toolpkg.Di
 	for _, item := range items {
 		ids = append(ids, item.ID)
 	}
-	posts, err := userdao.NewDiscoverDAO(db.GormDB).FindPublicPostsByUuids(ctx, ids, userId)
+	discoverDAO := userdao.NewDiscoverDAO(db.GormDB)
+	posts, err := discoverDAO.FindPublicPostsByUuids(ctx, ids, userId)
 	if err != nil {
 		return fmt.Errorf("查询AI参考帖子失败: %w", err)
 	}
@@ -240,11 +242,49 @@ func refreshAIPostSupport(ctx context.Context, userId string, items []toolpkg.Di
 	for _, post := range posts {
 		byID[post.Uuid] = post
 	}
+	var imagePostIDs []int64
+	var imageAuthors []string
+	for _, item := range items {
+		if post, ok := byID[item.ID]; item.MatchedMediaId != 0 && ok {
+			imagePostIDs = append(imagePostIDs, post.Id)
+			imageAuthors = append(imageAuthors, post.UserId)
+		}
+	}
+	matchedImages := make(map[int64]userdao.DiscoverMediaInfo)
+	var blockedAuthors map[string]bool
+	if len(imagePostIDs) > 0 {
+		rows, err := discoverDAO.FindMediaByPostIds(ctx, imagePostIDs)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.Type == 0 {
+				matchedImages[row.Id] = row
+			}
+		}
+		blockedAuthors, err = userdao.NewBlockDAO(db.GormDB).BlockedByAuthors(ctx, userId, imageAuthors)
+		if err != nil {
+			return err
+		}
+	}
 	now := time.Now()
 	for i := range items {
 		item := &items[i]
 		item.CanPlay, item.SupportExpiresAt = false, ""
-		if post, ok := byID[item.ID]; ok && !item.IsBlockedBy {
+		post, visible := byID[item.ID]
+		if item.MatchedMediaId != 0 {
+			media, exists := matchedImages[item.MatchedMediaId]
+			if !visible || blockedAuthors[post.UserId] {
+				item.Src, item.Content, item.Title = "", "", "帖子不可用"
+				item.IsBlockedBy, item.IsUnavailable = blockedAuthors[post.UserId], !visible
+				continue
+			}
+			item.Src = ""
+			if exists && media.PostId == post.Id && post.CanIndexImages() {
+				item.Src = media.Url
+			}
+		}
+		if visible && !item.IsBlockedBy {
 			item.SupportOnly = post.SupportOnly
 			item.CanPlay, _, item.SupportExpiresAt = discoverPlaybackAccess(post, userId, expiries[post.UserId], now)
 		}
@@ -583,6 +623,9 @@ func (s *AIChatServiceImpl) prepareAIMessage(ctx context.Context, userId string,
 		ReceiveId:  session.ReceiveId,
 		Status:     1,
 	}
+	if req.ImageObjectKey != "" {
+		userMessage.FileType = constants.DiscoverSearchChatImageType
+	}
 
 	err = db.GormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txMessageDAO := userdao.NewMessageDAO(tx)
@@ -643,7 +686,27 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 	var chatMessages []*schema.Message
 	currentTime := time.Now().Format("2006-01-02 15:04:05")
 	systemPrompt := "你是一个专业的AI助手，当前使用的模型是" + req.ModelType + "。当前时间是" + currentTime + "。请根据这个身份回答用户的问题。"
-	systemPrompt += "\n\n你还拥有查询平台帖子的能力（get_discover_posts 工具）。当用户询问「有什么新鲜帖子」、「推荐帖子」、「看看大家发了什么」、特定话题/标签的帖子（如「旅行」、「美食」、「编程」）、社区动态等，请使用此工具查询。搜索会自动匹配帖子的标题、正文内容和标签。"
+	systemPrompt += "\n\n当用户询问新鲜帖子、推荐帖子、社区动态或特定话题时，使用 " + toolpkg.DiscoverTextSearchToolName + "。搜索会匹配帖子的标题、正文和标签。"
+	imageObjectKey := req.ImageObjectKey
+	if imageObjectKey == "" {
+		// 只从当前已授权会话里读取由上传入口标记的用户图片。
+		for _, msg := range messages {
+			if msg.SendId != userId || msg.SessionId != req.SessionId || msg.FileType != constants.DiscoverSearchChatImageType {
+				continue
+			}
+			if imageObjectKey != "" {
+				imageObjectKey = ""
+				break
+			}
+			imageObjectKey = oss.ObjectKeyFromURL(msg.Url)
+		}
+	}
+	systemPrompt += "\n\n当用户明确要求按图片找 seekF 站内帖子时，使用 " + toolpkg.DiscoverImageSearchToolName + "。单纯描述图片无需调用。"
+	if imageObjectKey != "" {
+		systemPrompt += "聊天后台已提供一张可用于站内搜帖的图片。"
+	} else {
+		systemPrompt += "如果用户要按图片搜索，请让用户在当前消息上传想搜的图片。"
+	}
 	if req.UseWebSearch {
 		systemPrompt += "\n\n你拥有联网搜索能力（web_search 工具）。当用户询问以下类型的问题时，你必须优先使用 web_search 工具搜索最新信息，而不是凭训练数据回答：\n" +
 			"1. 今天的新闻、最近的事件、时事热点\n" +
@@ -743,7 +806,7 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 
 	// MCP Agent：默认先走第 1 次 Generate（工具决策，非流式）→ 执行 MCP → 第 2 次 Stream（无工具绑定）
 	// 若 MCP 工具不可用/初始化失败，则回退为普通单轮流式。
-	finalContent, handled, sources, posts, err := runMCPAgentFlow(ctx, userId, chatModel, chatMessages, onChunk, req.UseWebSearch)
+	finalContent, handled, sources, posts, err := runMCPAgentFlow(ctx, userId, imageObjectKey, chatModel, chatMessages, onChunk, req.UseWebSearch)
 	if err != nil {
 		zlog.Error(ctx, "MCP代理流程失败: "+err.Error())
 		return fmt.Errorf("AI响应失败")
@@ -1035,7 +1098,7 @@ func streamChatModel(ctx context.Context, m einomodel.ToolCallingChatModel, mess
 // 若无 ToolCalls：返回 handled=false，让外层走普通 Stream，保证非工具场景也保持流式体验。
 // 返回 handled=false 时回退为普通单轮流式（无 MCP 工具绑定）。
 // enableWebSearch 控制是否启用 web_search 工具。
-func runMCPAgentFlow(ctx context.Context, userId string, chatModel einomodel.ToolCallingChatModel, chatMessages []*schema.Message,
+func runMCPAgentFlow(ctx context.Context, userId, imageObjectKey string, chatModel einomodel.ToolCallingChatModel, chatMessages []*schema.Message,
 	onChunk func(chunk string) error, enableWebSearch bool) (finalContent string, handled bool, sources []toolpkg.SearchSource, posts []toolpkg.DiscoverPostItem, err error) {
 	toolInfos, toolByName, err := mcppkg.FilteredMCPToolBinding(ctx, enableWebSearch)
 	if err != nil {
@@ -1083,16 +1146,26 @@ func runMCPAgentFlow(ctx context.Context, userId string, chatModel einomodel.Too
 	msgs2 = append(msgs2, chatMessages...)                                         // 原始对话历史（system + user/assistant）
 	msgs2 = append(msgs2, schema.AssistantMessage(first.Content, first.ToolCalls)) // AI 的工具决策（"我要调用 get_weather"）
 
+	imageSearchCalled := false
 	for _, tc := range first.ToolCalls {
 		name := tc.Function.Name
 		inv := toolByName[name]
 		var out string
 		var rawResult string
-		if inv == nil {
+		if name == toolpkg.DiscoverImageSearchToolName && imageSearchCalled {
+			out = "已搜索本次图片，请使用上一次工具的结果"
+		} else if inv == nil {
 			out = fmt.Sprintf("错误：未找到可执行工具 %q", name)
 		} else {
 			arguments := tc.Function.Arguments
-			if name == "get_discover_posts" {
+			if name == toolpkg.DiscoverImageSearchToolName {
+				imageSearchCalled = true
+				encoded, err := json.Marshal(map[string]string{"_viewer_id": userId, "_image_object_key": imageObjectKey})
+				if err != nil {
+					return "", true, nil, nil, fmt.Errorf("编码图片搜索工具参数失败: %w", err)
+				}
+				arguments = string(encoded)
+			} else if name == toolpkg.DiscoverTextSearchToolName {
 				var params map[string]any
 				if err := json.Unmarshal([]byte(arguments), &params); err != nil || params == nil {
 					params = map[string]any{}
@@ -1120,7 +1193,7 @@ func runMCPAgentFlow(ctx context.Context, userId string, chatModel einomodel.Too
 					sources = append(sources, extracted...)
 				}
 			}
-			if name == "get_discover_posts" {
+			if name == toolpkg.DiscoverTextSearchToolName || name == toolpkg.DiscoverImageSearchToolName {
 				if extracted := extractStructuredData[toolpkg.DiscoverPostItem](rawResult); len(extracted) > 0 {
 					posts = append(posts, extracted...)
 				}

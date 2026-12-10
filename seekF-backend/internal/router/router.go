@@ -171,6 +171,7 @@ func SetupRouter(
 			protectedGroup.POST("/discover/share", discoverController.RecordShare)
 			protectedGroup.POST("/discover/feedback", discoverController.SetFeedback)
 			protectedGroup.POST("/discover/search", discoverController.SearchPosts)
+			protectedGroup.POST("/discover/search/image", middlewares.AIRequest(true), discoverController.SearchPostsByImage)
 			protectedGroup.POST("/discover/profile", discoverController.GetUserProfile)
 			protectedGroup.POST("/discover/liked-list", discoverController.ListLikedPosts)
 			protectedGroup.POST("/discover/detail", discoverController.GetPostDetail)

@@ -64,6 +64,7 @@ type MediaSize struct {
 
 // PostInfo 帖子列表展示信息。
 type PostInfo struct {
+	MatchedMediaId   int64 // 图片搜索实际命中的媒体ID。
 	IsUnavailable    bool
 	IsBlockedBy      bool
 	ReviewNote       string
@@ -275,6 +276,7 @@ func (s *DiscoverPostServiceImpl) DeletePost(ctx context.Context, userId, postUu
 		if post.UserId != userId {
 			return fmt.Errorf("无权删除此作品")
 		}
+		syncImages := post.CanIndexImages()
 		post.Version++
 		if err := dao.SavePost(ctx, post); err != nil {
 			return err
@@ -282,7 +284,7 @@ func (s *DiscoverPostServiceImpl) DeletePost(ctx context.Context, userId, postUu
 		if err := dao.DeletePost(ctx, post); err != nil {
 			return err
 		}
-		return userdao.NewDiscoverOutboxDAO(tx).Create(ctx, post, false)
+		return userdao.NewDiscoverOutboxDAO(tx).Create(ctx, post, false, syncImages)
 	})
 }
 
@@ -335,12 +337,13 @@ func (s *DiscoverPostServiceImpl) SetPostVisibility(ctx context.Context, userId 
 			return fmt.Errorf("编辑版本已过期: %w", ErrDiscoverConflict)
 		}
 		if post.Visibility != *input.Visibility {
+			wasIndexable := post.CanIndexImages()
 			post.Visibility = *input.Visibility
 			post.Version++
 			if err := dao.SavePost(ctx, post); err != nil {
 				return err
 			}
-			if err := userdao.NewDiscoverOutboxDAO(tx).Create(ctx, post, post.Status == constants.DiscoverPostPublished && post.Visibility == 0); err != nil {
+			if err := userdao.NewDiscoverOutboxDAO(tx).Create(ctx, post, post.Status == constants.DiscoverPostPublished && post.Visibility == 0, wasIndexable || post.CanIndexImages()); err != nil {
 				return err
 			}
 		}
@@ -508,6 +511,7 @@ func (s *DiscoverPostServiceImpl) saveDiscoverPost(ctx context.Context, userId, 
 	err = db.GormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		dao := userdao.NewDiscoverDAO(tx)
 		files := userdao.NewFileDAO(tx)
+		var wasImageIndexable bool
 		if postUuid == "" {
 			key := input.RequestKey
 			saved = &models.DiscoverPost{Uuid: "D" + util.GetNowAndLenRandomString(11), UserId: userId, Title: input.Title, Status: constants.DiscoverPostPending, Version: 1, PublishRequestKey: &key, PublishPayloadHash: hash}
@@ -544,6 +548,7 @@ func (s *DiscoverPostServiceImpl) saveDiscoverPost(ctx context.Context, userId, 
 			if input.Version != saved.Version {
 				return fmt.Errorf("编辑版本已过期: %w", ErrDiscoverConflict)
 			}
+			wasImageIndexable = saved.CanIndexImages()
 			saved.Version++
 		}
 		if postUuid != "" && input.SupportOnly != saved.SupportOnly {
@@ -640,8 +645,8 @@ func (s *DiscoverPostServiceImpl) saveDiscoverPost(ctx context.Context, userId, 
 			}
 		}
 
-		// 待审核内容仅同步搜索状态，审核通过后再分发至关注流。
-		return userdao.NewDiscoverOutboxDAO(tx).Create(ctx, saved, false)
+		// 待审作品仅同步文字索引。原先可索引的作品还需清理旧图片向量。
+		return userdao.NewDiscoverOutboxDAO(tx).Create(ctx, saved, false, wasImageIndexable)
 	})
 	if err != nil {
 		return nil, err
@@ -705,6 +710,11 @@ func cleanDiscoverSuggestions(values []string, maxLength, maxCount int) []string
 
 // buildPostInfoList 批量复核反向拉黑并构造正常帖子或不含原始内容的占位列表。
 func buildPostInfoList(ctx context.Context, discoverDAO userdao.DiscoverDAO, userInfoDAO userdao.UserInfoDAO, blockDAO userdao.BlockDAO, userId string, posts []models.DiscoverPost, total int64) ([]PostInfo, int64, error) {
+	return buildPostInfoListWithMedia(ctx, discoverDAO, userInfoDAO, blockDAO, userId, posts, total, nil)
+}
+
+// buildPostInfoListWithMedia 构建帖子列表，图片搜索可传入已核验的命中媒体。
+func buildPostInfoListWithMedia(ctx context.Context, discoverDAO userdao.DiscoverDAO, userInfoDAO userdao.UserInfoDAO, blockDAO userdao.BlockDAO, userId string, posts []models.DiscoverPost, total int64, matchedMedia map[int64]userdao.DiscoverMediaInfo) ([]PostInfo, int64, error) {
 	if len(posts) == 0 {
 		return []PostInfo{}, total, nil
 	}
@@ -723,20 +733,22 @@ func buildPostInfoList(ctx context.Context, discoverDAO userdao.DiscoverDAO, use
 		postUuids = append(postUuids, post.Uuid)
 	}
 
-	blockedBy, err := blockDAO.BlockedByAuthors(ctx, userId, userIds)
-	if err != nil {
-		return nil, 0, fmt.Errorf("查询帖子占位权限失败: %w", err)
-	}
-
-	// 批量查询媒体
-	mediaList, err := discoverDAO.FindMediaByPostIds(ctx, postIds)
-	if err != nil {
-		return nil, 0, fmt.Errorf("查询帖子媒体失败: %w", err)
-	}
-	mediaMap := make(map[int64]userdao.DiscoverMediaInfo)
-	for _, media := range mediaList {
-		if _, exists := mediaMap[media.PostId]; !exists {
-			mediaMap[media.PostId] = media
+	var blockedBy map[string]bool
+	mediaMap := matchedMedia
+	if matchedMedia == nil {
+		blockedBy, err = blockDAO.BlockedByAuthors(ctx, userId, userIds)
+		if err != nil {
+			return nil, 0, fmt.Errorf("查询帖子占位权限失败: %w", err)
+		}
+		mediaList, err := discoverDAO.FindMediaByPostIds(ctx, postIds)
+		if err != nil {
+			return nil, 0, fmt.Errorf("查询帖子媒体失败: %w", err)
+		}
+		mediaMap = make(map[int64]userdao.DiscoverMediaInfo)
+		for _, media := range mediaList {
+			if _, exists := mediaMap[media.PostId]; !exists {
+				mediaMap[media.PostId] = media
+			}
 		}
 	}
 
@@ -785,6 +797,7 @@ func buildPostInfoList(ctx context.Context, discoverDAO userdao.DiscoverDAO, use
 			continue
 		}
 		firstMedia := mediaMap[post.Id]
+		matchedMediaId := matchedMedia[post.Id].Id
 		firstUrl := firstMedia.Url
 		canPlay, lockReason, expiresAt := discoverPlaybackAccess(post, userId, expiries[post.UserId], now)
 		content := post.Content
@@ -813,8 +826,9 @@ func buildPostInfoList(ctx context.Context, discoverDAO userdao.DiscoverDAO, use
 			reviewNote = post.ReviewNote
 		}
 		result = append(result, PostInfo{
-			ReviewNote:  reviewNote,
-			SupportOnly: post.SupportOnly, CanPlay: canPlay, LockReason: lockReason, SupportExpiresAt: expiresAt,
+			MatchedMediaId: matchedMediaId,
+			ReviewNote:     reviewNote,
+			SupportOnly:    post.SupportOnly, CanPlay: canPlay, LockReason: lockReason, SupportExpiresAt: expiresAt,
 			Visibility: post.Visibility, Version: post.Version, ViewCount: post.ViewCount, Status: post.Status,
 			Uuid:         post.Uuid,
 			UserId:       post.UserId,

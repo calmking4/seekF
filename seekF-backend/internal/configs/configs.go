@@ -148,36 +148,44 @@ type AuthConfig struct {
 }
 
 type Config struct {
-	SupportSettlementConfig `toml:"supportSettlementConfig"`
-	AlipayConfig            `toml:"alipayConfig"`
-	DiscoverFeedConfig      `toml:"discoverFeedConfig"`
-	MainConfig              `toml:"mainConfig"`
-	MysqlConfig             `toml:"mysqlConfig"`
-	RedisConfig             `toml:"redisConfig"`
-	AuthCodeConfig          `toml:"authCodeConfig"`
-	EmailConfig             `toml:"emailConfig"`
-	OSSConfig               `toml:"ossConfig"`
-	LogConfig               `toml:"logConfig"`
-	TracingConfig           `toml:"tracingConfig"`
-	KafkaConfig             `toml:"kafkaConfig"`
-	StaticSrcConfig         `toml:"staticSrcConfig"`
-	JWTConfig               `toml:"jwtConfig"`
-	AuthConfig              `toml:"authConfig"`
-	AIModelConfig           `toml:"aiModelConfig"`
-	QdrantConfig            `toml:"qdrantConfig"`
-	SeniverseConfig         `toml:"seniverseConfig"`
-	ExchangeRateConfig      `toml:"exchangeRateConfig"`
-	TavilyConfig            `toml:"tavilyConfig"`
-	ESConfig                `toml:"esConfig"`
-	WSConfig                `toml:"wsConfig"`
-	GithubOAuthConfig       `toml:"githubOAuthConfig"`
-	GiteeOAuthConfig        `toml:"giteeOAuthConfig"`
+	SupportSettlementConfig   `toml:"supportSettlementConfig"`
+	AlipayConfig              `toml:"alipayConfig"`
+	DiscoverFeedConfig        `toml:"discoverFeedConfig"`
+	DiscoverImageSearchConfig `toml:"discoverImageSearchConfig"`
+	MainConfig                `toml:"mainConfig"`
+	MysqlConfig               `toml:"mysqlConfig"`
+	RedisConfig               `toml:"redisConfig"`
+	AuthCodeConfig            `toml:"authCodeConfig"`
+	EmailConfig               `toml:"emailConfig"`
+	OSSConfig                 `toml:"ossConfig"`
+	LogConfig                 `toml:"logConfig"`
+	TracingConfig             `toml:"tracingConfig"`
+	KafkaConfig               `toml:"kafkaConfig"`
+	StaticSrcConfig           `toml:"staticSrcConfig"`
+	JWTConfig                 `toml:"jwtConfig"`
+	AuthConfig                `toml:"authConfig"`
+	AIModelConfig             `toml:"aiModelConfig"`
+	QdrantConfig              `toml:"qdrantConfig"`
+	SeniverseConfig           `toml:"seniverseConfig"`
+	ExchangeRateConfig        `toml:"exchangeRateConfig"`
+	TavilyConfig              `toml:"tavilyConfig"`
+	ESConfig                  `toml:"esConfig"`
+	WSConfig                  `toml:"wsConfig"`
+	GithubOAuthConfig         `toml:"githubOAuthConfig"`
+	GiteeOAuthConfig          `toml:"giteeOAuthConfig"`
 }
 
 // DiscoverFeedConfig 关注流分发的作者阈值与保留窗口。
 type DiscoverFeedConfig struct {
 	FollowerThreshold int64 `toml:"followerThreshold"`
 	RetentionDays     int   `toml:"retentionDays"`
+}
+
+// DiscoverImageSearchConfig 配置帖子图片索引及在线向量接口。
+type DiscoverImageSearchConfig struct {
+	Collection   string `toml:"collection"`
+	Model        string `toml:"model"`
+	EmbeddingURL string `toml:"embeddingUrl"`
 }
 
 type SeniverseConfig struct {

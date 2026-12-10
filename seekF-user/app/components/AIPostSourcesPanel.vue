@@ -13,7 +13,7 @@
             <div class="sources-grid">
                 <button v-for="post in posts" :key="post.id" class="source-card" @click="openPost(post)">
                     <div class="source-cover" :class="{ 'without-cover': !getPostCover(post) }">
-                        <div v-if="post.is_blocked_by" class="flex flex-col items-center gap-2 text-gray-400"><Icon name="mdi:account-lock-outline" class="text-4xl" /><span class="text-xs">内容暂不可见</span></div>
+                        <div v-if="post.is_blocked_by || post.is_unavailable" class="flex flex-col items-center gap-2 text-gray-400"><Icon name="mdi:account-lock-outline" class="text-4xl" /><span class="text-xs">内容暂不可见</span></div>
                         <img v-else-if="getPostCover(post)" :src="getPostCover(post)" :alt="post.title || '帖子封面'" loading="lazy" @error="markCoverFailed(post)" />
                         <Icon v-else :name="isVideoPost(post) ? 'uil:video' : 'uil:image'" class="text-4xl text-gray-300" />
                         <span v-if="isVideoPost(post)" class="video-badge" :class="{ '!top-auto bottom-2': post.support_only === 1 }" aria-label="视频帖子"><Icon name="mdi:play" class="block text-lg" /></span>
@@ -45,7 +45,11 @@ import { discoverSupportLabel } from '~/utils/discover'
 
 defineProps({ posts: { type: Array, default: () => [] } })
 const emit = defineEmits(['close', 'post-click'])
-const openPost = post => { if (post.is_blocked_by) { ElMessage.warning('已被拉黑'); return }; emit('post-click',post) }
+const openPost = post => {
+    if (post.is_unavailable) { ElMessage.warning('帖子不可用'); return }
+    if (post.is_blocked_by) { ElMessage.warning('已被拉黑'); return }
+    emit('post-click', post)
+}
 
 const closeButton = ref(null)
 onMounted(() => closeButton.value?.focus({ preventScroll: true }))

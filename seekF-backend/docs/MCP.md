@@ -62,7 +62,8 @@ flowchart TD
 | `get_weather` | `location` | 查询城市天气 |
 | `get_exchange_rate` | `base_currency`、`target_currency` | 查询两种货币的汇率 |
 | `web_search` | `query` | 通过 Tavily 搜索网页 |
-| `get_discover_posts` | `keyword`、`limit` | 查询平台帖子 |
+| `search_discover_posts_by_text` | `keyword`、`limit` | 按文字搜索平台帖子 |
+| `search_discover_posts_by_image` | 由聊天后端提供图片附件 | 按图片搜索平台帖子 |
 
 工具可返回供模型阅读的文本，以及网页来源、帖子卡片等结构化数据。后端从返回结果中分别提取这些内容；来源与帖子会保存到回答记录，加载历史时仍可展示。
 

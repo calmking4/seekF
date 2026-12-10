@@ -234,6 +234,12 @@ func ObjectKeyFromURL(fileURL string) string {
 	return strings.TrimPrefix(parsed.Path, "/")
 }
 
+// IsCategoryObjectKey 检查对象键是否属于指定上传分类及规范路径。
+func IsCategoryObjectKey(objectKey string, category FileCategory) bool {
+	return strings.HasPrefix(objectKey, dirForCategory(category)+"/") &&
+		path.Clean(objectKey) == objectKey && !strings.Contains(objectKey, "\\")
+}
+
 // DeleteFile 删除 OSS 上的文件
 func DeleteFile(ctx context.Context, objectKey string) error {
 	if objectKey == "" {
