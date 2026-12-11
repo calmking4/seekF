@@ -84,7 +84,7 @@ flowchart TD
 
 当前客户端不读取 TOML 的 `[mcpConfig]` 段。默认命令与相对配置路径要求工作目录为 `seekF-backend/`。
 
-模型由 `[aiModelConfig]` 配置，支持 `deepseek`、`qwen`、`glm`、`glm-4v`、`qwen-local`，是否可用取决于配置和初始化结果。天气、汇率、网页搜索分别读取对应服务配置，密钥可通过相关环境变量覆盖。
+模型由 `[aiModelConfig]` 配置，支持 `deepseek`、`qwen`、`glm`、`qwen-local`，是否可用取决于配置和初始化结果。天气、汇率、网页搜索分别读取对应服务配置，密钥可通过相关环境变量覆盖。
 
 ## 6. 新增工具时需要做什么
 

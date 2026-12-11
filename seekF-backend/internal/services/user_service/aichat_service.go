@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"seekF-backend/internal/configs"
 	userdao "seekF-backend/internal/dao/user_dao"
 	userreq "seekF-backend/internal/dto/user/user_req"
 	userresp "seekF-backend/internal/dto/user/user_resp"
@@ -35,6 +34,7 @@ import (
 	"seekF-backend/internal/pkg/zlog"
 
 	einomodel "github.com/cloudwego/eino/components/model"
+	einotool "github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -191,6 +191,7 @@ func (s *AIChatServiceImpl) GetMessageHistory(ctx context.Context, userId, sessi
 			Content:   msg.Content,
 			Type:      msg.Type,
 			Url:       msg.Url,
+			ImageURLs: msg.ImageAddresses(),
 			Sources:   msg.Sources,
 			Posts:     msg.Posts,
 			CreatedAt: msg.CreatedAt.Format("2006-01-02 15:04:05"),
@@ -356,7 +357,7 @@ func appendAIStreamEvent(ctx context.Context, writer *aiStreamWriter, kind strin
 // StartMessageStream 初始化回放日志并保存提问，后台任务接管并发名额后立即返回任务编号。
 func (s *AIChatServiceImpl) StartMessageStream(ctx context.Context, userId string, req userreq.SendAIMessageRequest) (*userresp.AIStreamInfo, error) {
 	req.Content = strings.TrimSpace(req.Content)
-	if req.Content == "" && req.ImageURL == "" {
+	if req.Content == "" && req.ImageURL == "" && len(req.ImageURLs) == 0 {
 		return nil, fmt.Errorf("请输入消息或上传图片")
 	}
 	if aipkg.GetModelPool().GetModel(req.ModelType) == nil {
@@ -379,6 +380,7 @@ func (s *AIChatServiceImpl) StartMessageStream(ctx context.Context, userId strin
 	info := userresp.AIStreamInfo{
 		StreamId: uuid.NewString(), SessionId: req.SessionId, ModelType: req.ModelType,
 		MessageId: "M" + util.GetNowAndLenRandomString(11), UserMessageId: "M" + util.GetNowAndLenRandomString(11), Status: "running",
+		ImageURLs: aiChatRequestImages(req),
 	}
 	start := aiStreamStart{UserId: userId, StartedAt: time.Now().UnixMilli(), Info: info}
 	writer := &aiStreamWriter{streamId: info.StreamId}
@@ -600,13 +602,14 @@ func (s *AIChatServiceImpl) prepareAIMessage(ctx context.Context, userId string,
 
 	// 处理content：如果有图片但没有文本，content设为"图片"
 	content := req.Content
-	if req.ImageURL != "" && content == "" {
+	urls := aiChatRequestImages(req)
+	if len(urls) > 0 && content == "" {
 		content = "图片"
 	}
 
 	// 判断消息类型：有图片时为文件类型(Type=2)，否则为文本(Type=0)
 	msgType := int8(0)
-	if req.ImageURL != "" {
+	if len(urls) > 0 {
 		msgType = 2
 	}
 
@@ -616,14 +619,20 @@ func (s *AIChatServiceImpl) prepareAIMessage(ctx context.Context, userId string,
 		SessionId:  req.SessionId,
 		Type:       msgType,
 		Content:    content,
-		Url:        req.ImageURL,
 		SendId:     userId,
 		SendName:   userName,
 		SendAvatar: userAvatar,
 		ReceiveId:  session.ReceiveId,
 		Status:     1,
 	}
-	if req.ImageObjectKey != "" {
+	if len(urls) > 0 {
+		imageURLs, err := json.Marshal(urls)
+		if err != nil {
+			return nil, fmt.Errorf("保存聊天图片列表失败: %w", err)
+		}
+		userMessage.ImageURLs = imageURLs
+	}
+	if len(req.ImageURLs) > 0 {
 		userMessage.FileType = constants.DiscoverSearchChatImageType
 	}
 
@@ -679,33 +688,33 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 		}
 	}
 
-	// 判断是否为多模态模型（从配置读取）
-	isMultiModalModel := isMultiModalModel(req.ModelType)
-
 	// 将DB消息转换为eino消息格式，添加系统提示，构建上下文
 	var chatMessages []*schema.Message
 	currentTime := time.Now().Format("2006-01-02 15:04:05")
 	systemPrompt := "你是一个专业的AI助手，当前使用的模型是" + req.ModelType + "。当前时间是" + currentTime + "。请根据这个身份回答用户的问题。"
 	systemPrompt += "\n\n当用户询问新鲜帖子、推荐帖子、社区动态或特定话题时，使用 " + toolpkg.DiscoverTextSearchToolName + "。搜索会匹配帖子的标题、正文和标签。"
-	imageObjectKey := req.ImageObjectKey
-	if imageObjectKey == "" {
-		// 只从当前已授权会话里读取由上传入口标记的用户图片。
+	imageURLs := req.ImageURLs
+	if len(imageURLs) == 0 {
+		// 当前消息无图片时，仅沿用同会话内唯一一条经上传入口登记的图片消息。
 		for _, msg := range messages {
-			if msg.SendId != userId || msg.SessionId != req.SessionId || msg.FileType != constants.DiscoverSearchChatImageType {
+			if msg.Uuid == userMsgId || msg.SendId != userId || msg.SessionId != req.SessionId || msg.FileType != constants.DiscoverSearchChatImageType {
 				continue
 			}
-			if imageObjectKey != "" {
-				imageObjectKey = ""
+			if len(imageURLs) > 0 {
+				imageURLs = nil
 				break
 			}
-			imageObjectKey = oss.ObjectKeyFromURL(msg.Url)
+			imageURLs = msg.ImageAddresses()
 		}
 	}
 	systemPrompt += "\n\n当用户明确要求按图片找 seekF 站内帖子时，使用 " + toolpkg.DiscoverImageSearchToolName + "。单纯描述图片无需调用。"
-	if imageObjectKey != "" {
-		systemPrompt += "聊天后台已提供一张可用于站内搜帖的图片。"
-	} else {
+	switch len(imageURLs) {
+	case 0:
 		systemPrompt += "如果用户要按图片搜索，请让用户在当前消息上传想搜的图片。"
+	case 1:
+		systemPrompt += "聊天后台已提供一张可用于站内搜帖的图片。"
+	default:
+		systemPrompt += fmt.Sprintf("有%d张图片可供搜帖。用户未指定某一张时，省略 image_index，由工具逐张搜索。用户只指定某一张时传入从1开始的序号。根据工具实际返回的逐张结果回答，区分未找到与搜索失败。", len(imageURLs))
 	}
 	if req.UseWebSearch {
 		systemPrompt += "\n\n你拥有联网搜索能力（web_search 工具）。当用户询问以下类型的问题时，你必须优先使用 web_search 工具搜索最新信息，而不是凭训练数据回答：\n" +
@@ -739,62 +748,33 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 		}
 	}
 
+	currentImages := userMessage.ImageAddresses()
+	remainingImages := constants.AIChatContextImageLimit - len(currentImages)
+	historyImages := make([][]string, len(messages))
+	for i := len(messages) - 1; i >= 0 && remainingImages > 0; i-- {
+		msg := &messages[i]
+		if msg.Uuid == userMsgId || msg.SendId != userId {
+			continue
+		}
+		urls := msg.ImageAddresses()
+		if len(urls) > remainingImages {
+			break
+		}
+		historyImages[i] = urls
+		remainingImages -= len(urls)
+	}
 	chatMessages = append(chatMessages, schema.SystemMessage(systemPrompt))
-	for _, msg := range messages {
-		// 跳过当前刚写入的消息，避免重复（多模态场景下会在后面统一处理）
+	for i, msg := range messages {
 		if msg.Uuid == userMsgId {
 			continue
 		}
-		if msg.SendId == userId { //处理用户消息
-			// 只有多模态模型才处理图片
-			if isMultiModalModel && msg.Url != "" {
-				imageURL := msg.Url
-				multiMsg := &schema.Message{
-					Role: schema.User,
-					UserInputMultiContent: []schema.MessageInputPart{
-						{Type: schema.ChatMessagePartTypeText, Text: msg.Content},
-						{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-							MessagePartCommon: schema.MessagePartCommon{URL: &imageURL},
-						}},
-					},
-				}
-				chatMessages = append(chatMessages, multiMsg)
-			} else {
-				// 非多模态模型或无图片，只发送文本
-				chatMessages = append(chatMessages, schema.UserMessage(msg.Content))
-			}
-		} else { //处理AI消息
+		if msg.SendId == userId {
+			chatMessages = append(chatMessages, aiChatUserMessage(msg.Content, historyImages[i]))
+		} else {
 			chatMessages = append(chatMessages, schema.AssistantMessage(msg.Content, nil))
 		}
 	}
-
-	// 追加当前用户消息（多模态模型处理图片，非多模态模型处理文本）
-	if isMultiModalModel && req.ImageURL != "" {
-		imageURL := req.ImageURL
-		var currentMsgContent []schema.MessageInputPart
-		if content != "" && content != "图片" {
-			currentMsgContent = []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeText, Text: content},
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{URL: &imageURL},
-				}},
-			}
-		} else {
-			currentMsgContent = []schema.MessageInputPart{
-				{Type: schema.ChatMessagePartTypeImageURL, Image: &schema.MessageInputImage{
-					MessagePartCommon: schema.MessagePartCommon{URL: &imageURL},
-				}},
-			}
-		}
-		multiMsg := &schema.Message{
-			Role:                  schema.User,
-			UserInputMultiContent: currentMsgContent,
-		}
-		chatMessages = append(chatMessages, multiMsg)
-	} else {
-		// 非多模态模型，追加文本格式的当前消息
-		chatMessages = append(chatMessages, schema.UserMessage(content))
-	}
+	chatMessages = append(chatMessages, aiChatUserMessage(content, currentImages))
 
 	// 获取对应模型的单例
 	pool := aipkg.GetModelPool()
@@ -806,7 +786,7 @@ func (s *AIChatServiceImpl) generateAIMessage(ctx context.Context, userId string
 
 	// MCP Agent：默认先走第 1 次 Generate（工具决策，非流式）→ 执行 MCP → 第 2 次 Stream（无工具绑定）
 	// 若 MCP 工具不可用/初始化失败，则回退为普通单轮流式。
-	finalContent, handled, sources, posts, err := runMCPAgentFlow(ctx, userId, imageObjectKey, chatModel, chatMessages, onChunk, req.UseWebSearch)
+	finalContent, handled, sources, posts, err := runMCPAgentFlow(ctx, userId, imageURLs, chatModel, chatMessages, onChunk, req.UseWebSearch)
 	if err != nil {
 		zlog.Error(ctx, "MCP代理流程失败: "+err.Error())
 		return fmt.Errorf("AI响应失败")
@@ -1098,7 +1078,7 @@ func streamChatModel(ctx context.Context, m einomodel.ToolCallingChatModel, mess
 // 若无 ToolCalls：返回 handled=false，让外层走普通 Stream，保证非工具场景也保持流式体验。
 // 返回 handled=false 时回退为普通单轮流式（无 MCP 工具绑定）。
 // enableWebSearch 控制是否启用 web_search 工具。
-func runMCPAgentFlow(ctx context.Context, userId, imageObjectKey string, chatModel einomodel.ToolCallingChatModel, chatMessages []*schema.Message,
+func runMCPAgentFlow(ctx context.Context, userId string, imageURLs []string, chatModel einomodel.ToolCallingChatModel, chatMessages []*schema.Message,
 	onChunk func(chunk string) error, enableWebSearch bool) (finalContent string, handled bool, sources []toolpkg.SearchSource, posts []toolpkg.DiscoverPostItem, err error) {
 	toolInfos, toolByName, err := mcppkg.FilteredMCPToolBinding(ctx, enableWebSearch)
 	if err != nil {
@@ -1143,29 +1123,24 @@ func runMCPAgentFlow(ctx context.Context, userId, imageObjectKey string, chatMod
 	// msgs2 是第2次调用（流式总结）的消息列表。
 	// 结构：[原始对话历史..., AI的工具决策回复, 工具执行结果1, 工具执行结果2, ...]
 	msgs2 := make([]*schema.Message, 0, len(chatMessages)+1+len(first.ToolCalls))
-	msgs2 = append(msgs2, chatMessages...)                                         // 原始对话历史（system + user/assistant）
-	msgs2 = append(msgs2, schema.AssistantMessage(first.Content, first.ToolCalls)) // AI 的工具决策（"我要调用 get_weather"）
+	msgs2 = append(msgs2, chatMessages...) // 原始对话历史（system + user/assistant）
+	msgs2 = append(msgs2, first)           // 保留推理内容和工具调用参数，供模型继续生成回答。
 
-	imageSearchCalled := false
+	imageSearchResults := make(map[int]aiImageSearchResult)
 	for _, tc := range first.ToolCalls {
 		name := tc.Function.Name
 		inv := toolByName[name]
 		var out string
-		var rawResult string
-		if name == toolpkg.DiscoverImageSearchToolName && imageSearchCalled {
-			out = "已搜索本次图片，请使用上一次工具的结果"
-		} else if inv == nil {
+		switch {
+		case inv == nil:
 			out = fmt.Sprintf("错误：未找到可执行工具 %q", name)
-		} else {
+		case name == toolpkg.DiscoverImageSearchToolName:
+			var imagePosts []toolpkg.DiscoverPostItem
+			out, imagePosts = runAIImageSearch(ctx, inv, userId, tc.Function.Arguments, imageURLs, imageSearchResults)
+			posts = append(posts, imagePosts...)
+		default:
 			arguments := tc.Function.Arguments
-			if name == toolpkg.DiscoverImageSearchToolName {
-				imageSearchCalled = true
-				encoded, err := json.Marshal(map[string]string{"_viewer_id": userId, "_image_object_key": imageObjectKey})
-				if err != nil {
-					return "", true, nil, nil, fmt.Errorf("编码图片搜索工具参数失败: %w", err)
-				}
-				arguments = string(encoded)
-			} else if name == toolpkg.DiscoverTextSearchToolName {
+			if name == toolpkg.DiscoverTextSearchToolName {
 				var params map[string]any
 				if err := json.Unmarshal([]byte(arguments), &params); err != nil || params == nil {
 					params = map[string]any{}
@@ -1181,35 +1156,98 @@ func runMCPAgentFlow(ctx context.Context, userId, imageObjectKey string, chatMod
 			if runErr != nil {
 				out = "工具执行失败: " + runErr.Error()
 			} else {
-				rawResult = runOut
 				out = extractTextContent(runOut)
-			}
-		}
-
-		// 从工具的 返回结果 中提取结构化数据（通过 MCP 多内容项协议）
-		if rawResult != "" {
-			if name == "web_search" {
-				if extracted := extractStructuredData[toolpkg.SearchSource](rawResult); len(extracted) > 0 {
-					sources = append(sources, extracted...)
-				}
-			}
-			if name == toolpkg.DiscoverTextSearchToolName || name == toolpkg.DiscoverImageSearchToolName {
-				if extracted := extractStructuredData[toolpkg.DiscoverPostItem](rawResult); len(extracted) > 0 {
-					posts = append(posts, extracted...)
+				switch name {
+				case "web_search":
+					sources = append(sources, extractStructuredData[toolpkg.SearchSource](runOut)...)
+				case toolpkg.DiscoverTextSearchToolName:
+					posts = append(posts, extractStructuredData[toolpkg.DiscoverPostItem](runOut)...)
 				}
 			}
 		}
 
-		// 把工具执行结果封装为 ToolMessage 追加到 msgs2，AI 第2次调用时会看到这些结果
-		// 例如 ToolMessage("北京 晴天 25°C 湿度40%...", toolID="call_001", toolName="get_weather")
 		msgs2 = append(msgs2, schema.ToolMessage(out, tc.ID, schema.WithToolName(name)))
 	}
+	posts = mergeAIPostResults(posts)
 
 	finalContent, err = streamChatModel(ctx, chatModel, msgs2, onChunk)
 	if err != nil {
 		return "", false, nil, nil, err
 	}
 	return finalContent, true, sources, posts, nil
+}
+
+// aiImageSearchResult 保存单张图的工具结果，避免同轮重复编码。
+type aiImageSearchResult struct {
+	summary string
+	posts   []toolpkg.DiscoverPostItem
+}
+
+// runAIImageSearch 按用户指定序号或按顺序检索所有可用图片。
+func runAIImageSearch(ctx context.Context, inv einotool.InvokableTool, userId, arguments string, imageURLs []string, cached map[int]aiImageSearchResult) (string, []toolpkg.DiscoverPostItem) {
+	if len(imageURLs) == 0 {
+		return "没有可用于搜帖的图片，请用户上传图片", nil
+	}
+	var selection struct {
+		Index int `json:"image_index"`
+	}
+	if strings.TrimSpace(arguments) != "" {
+		if err := json.Unmarshal([]byte(arguments), &selection); err != nil {
+			return "图片参数无效", nil
+		}
+	}
+	start, end := 0, len(imageURLs)
+	if selection.Index != 0 {
+		if selection.Index < 1 || selection.Index > len(imageURLs) {
+			return fmt.Sprintf("图片序号无效，可选择第1至%d张图", len(imageURLs)), nil
+		}
+		start, end = selection.Index-1, selection.Index
+	}
+
+	var summary strings.Builder
+	var posts []toolpkg.DiscoverPostItem
+	for i := start; i < end; i++ {
+		if ctx.Err() != nil {
+			fmt.Fprintf(&summary, "第%d至%d张图未完成搜索：请求已经中止。\n", i+1, end)
+			break
+		}
+		result, ok := cached[i]
+		if !ok {
+			data, err := json.Marshal(map[string]string{
+				"_viewer_id": userId, "_image_object_key": oss.ObjectKeyFromURL(imageURLs[i]),
+			})
+			if err != nil {
+				result.summary = "生成图片搜索参数失败"
+			} else if raw, err := inv.InvokableRun(ctx, string(data)); err != nil {
+				zlog.Warn(ctx, fmt.Sprintf("第%d张聊天图片搜帖失败: %v", i+1, err))
+				result.summary = "图片搜索失败"
+			} else {
+				result.summary = extractTextContent(raw)
+				result.posts = extractStructuredData[toolpkg.DiscoverPostItem](raw)
+			}
+			cached[i] = result
+		}
+		fmt.Fprintf(&summary, "第%d张图的搜索结果：\n%s\n", i+1, result.summary)
+		posts = append(posts, result.posts...)
+	}
+	return summary.String(), posts
+}
+
+// mergeAIPostResults 对聊天参考帖子去重，并保留实际命中的配图。
+func mergeAIPostResults(posts []toolpkg.DiscoverPostItem) []toolpkg.DiscoverPostItem {
+	var merged []toolpkg.DiscoverPostItem
+	indices := make(map[string]int, len(posts))
+	for _, post := range posts {
+		if index, ok := indices[post.ID]; ok {
+			if merged[index].MatchedMediaId == 0 && post.MatchedMediaId != 0 {
+				merged[index] = post
+			}
+			continue
+		}
+		indices[post.ID] = len(merged)
+		merged = append(merged, post)
+	}
+	return merged
 }
 
 // extractTextContent 从 CallToolResult 中提取 TextContent 纯文本。
@@ -1283,13 +1321,29 @@ func (s *AIChatServiceImpl) DeleteSession(ctx context.Context, userId, sessionId
 	return nil
 }
 
-// isMultiModalModel 判断是否为多模态模型（从配置读取）
-func isMultiModalModel(modelType string) bool {
-	cfg := configs.GetConfig().AIModelConfig
-	for _, m := range cfg.MultimodalModels {
-		if m == modelType {
-			return true
-		}
+// aiChatRequestImages 返回服务器上传的图片列表或旧客户端发送的单图。
+func aiChatRequestImages(req userreq.SendAIMessageRequest) []string {
+	if len(req.ImageURLs) > 0 {
+		return req.ImageURLs
 	}
-	return false
+	if req.ImageURL != "" {
+		return []string{req.ImageURL}
+	}
+	return nil
+}
+
+// aiChatUserMessage 按上传顺序将用户文字和图片转换为模型消息。
+func aiChatUserMessage(content string, imageURLs []string) *schema.Message {
+	if len(imageURLs) == 0 {
+		return schema.UserMessage(content)
+	}
+	parts := make([]schema.MessageInputPart, 0, len(imageURLs)+1)
+	if content != "" && content != "图片" {
+		parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: content})
+	}
+	for _, url := range imageURLs {
+		parts = append(parts, schema.MessageInputPart{Type: schema.ChatMessagePartTypeImageURL,
+			Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{URL: &url}}})
+	}
+	return &schema.Message{Role: schema.User, UserInputMultiContent: parts}
 }

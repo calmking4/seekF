@@ -231,7 +231,7 @@ func (d *MessageDAOImpl) GetMessageForUpdate(ctx context.Context, uuid string) (
 // RecallMessage 清空正文与文件信息并保留撤回占位。
 func (d *MessageDAOImpl) RecallMessage(ctx context.Context, uuid string) error {
 	return d.db.WithContext(ctx).Model(&models.Message{}).Where("uuid = ?", uuid).Updates(map[string]interface{}{
-		"type": constants.MessageRecalled, "content": "", "url": "", "file_type": "", "file_name": "", "file_size": "", "sources": "", "posts": "",
+		"type": constants.MessageRecalled, "content": "", "url": "", "image_urls": nil, "file_type": "", "file_name": "", "file_size": "", "sources": "", "posts": "",
 	}).Error
 }
 

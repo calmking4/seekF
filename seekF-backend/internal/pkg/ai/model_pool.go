@@ -19,7 +19,6 @@ type ModelPool struct {
 	DeepSeek  model.ToolCallingChatModel
 	Qwen      model.ToolCallingChatModel
 	GLM       model.ToolCallingChatModel
-	GLM4V     model.ToolCallingChatModel
 	QwenLocal model.ToolCallingChatModel
 }
 
@@ -82,21 +81,6 @@ func InitModelPool(ctx context.Context) error {
 		}
 	}
 
-	if cfg.GlmApiKey != "" && cfg.Glm4vModel != "" {
-		g4v, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
-			APIKey:     cfg.GlmApiKey,
-			Model:      cfg.Glm4vModel,
-			BaseURL:    cfg.GlmBaseUrl,
-			HTTPClient: httpClient,
-		})
-		if err != nil {
-			initErrors = append(initErrors, fmt.Errorf("初始化glm-4.6v模型失败: %w", err))
-		} else {
-			pool.GLM4V = g4v
-			zlog.Info(ctx, "glm-4.6v模型初始化成功")
-		}
-	}
-
 	if cfg.QwenLocalBaseUrl != "" {
 		ql, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
 			APIKey:     cfg.QwenLocalApiKey,
@@ -134,8 +118,6 @@ func (p *ModelPool) GetModel(modelType string) model.ToolCallingChatModel {
 		return p.Qwen
 	case "glm":
 		return p.GLM
-	case "glm-4v":
-		return p.GLM4V
 	case "qwen-local":
 		return p.QwenLocal
 	default:

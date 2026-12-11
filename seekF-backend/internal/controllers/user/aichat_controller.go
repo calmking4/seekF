@@ -1,14 +1,17 @@
 package user
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	userreq "seekF-backend/internal/dto/user/user_req"
 	"seekF-backend/internal/pkg/ai/asr"
+	"seekF-backend/internal/pkg/constants"
 	"seekF-backend/internal/pkg/ratelimit"
 	"seekF-backend/internal/pkg/resp"
 	"seekF-backend/internal/pkg/upload/oss"
@@ -111,26 +114,75 @@ func aiStreamError(ctx *gin.Context, err error) {
 
 // StartGeneration 保存提问并启动独立生成任务，仅返回可订阅的streamId。
 func (c *AIChatController) StartGeneration(ctx *gin.Context) {
+	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, constants.AIChatImageLimit*constants.AIChatImageMaxBytes+(128<<10))
 	var req userreq.SendAIMessageRequest
 	if err := ctx.ShouldBind(&req); err != nil {
+		var sizeErr *http.MaxBytesError
+		if errors.As(err, &sizeErr) {
+			resp.Error(ctx, "上传图片总大小超出限制", http.StatusRequestEntityTooLarge)
+			return
+		}
 		resp.Error(ctx, "消息参数错误", http.StatusBadRequest)
 		return
 	}
-	if file, err := ctx.FormFile("image"); err == nil {
-		result, err := c.fileService.UploadFile(ctx.Request.Context(), ctx.GetString("Uuid"), file, oss.MessageImage)
-		if err != nil {
-			zlog.Error(ctx.Request.Context(), "上传AI消息图片失败: "+err.Error())
-			resp.Error(ctx, "图片上传失败", http.StatusInternalServerError)
+	userId := ctx.GetString("Uuid")
+	var uploadedKeys []string
+	defer func() {
+		if len(uploadedKeys) == 0 {
 			return
 		}
-		req.ImageURL = result.URL
-		req.ImageObjectKey = result.ObjectKey
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx.Request.Context()), 10*time.Second)
+		defer cancel()
+		for _, key := range uploadedKeys {
+			if err := oss.DeleteFile(cleanup, key); err != nil {
+				zlog.Warn(cleanup, "清理未发送的AI聊天图片失败: "+err.Error())
+			}
+		}
+	}()
+	if form := ctx.Request.MultipartForm; form != nil {
+		files := form.File["image"]
+		if len(files) > constants.AIChatImageLimit {
+			resp.Error(ctx, fmt.Sprintf("每条消息最多上传%d张图片", constants.AIChatImageLimit), http.StatusBadRequest)
+			return
+		}
+		for _, file := range files {
+			if file.Size < 1 || file.Size > constants.AIChatImageMaxBytes {
+				resp.Error(ctx, "单张图片大小须在8 MB以内", http.StatusBadRequest)
+				return
+			}
+			reader, err := file.Open()
+			if err != nil {
+				resp.Error(ctx, "读取聊天图片失败", http.StatusBadRequest)
+				return
+			}
+			header, err := io.ReadAll(io.LimitReader(reader, 512))
+			reader.Close()
+			kind := http.DetectContentType(header)
+			extensions := map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+			extension := extensions[kind]
+			if err != nil || extension == "" {
+				resp.Error(ctx, "请选择JPEG、PNG或WebP图片", http.StatusBadRequest)
+				return
+			}
+			file.Filename = "image" + extension
+		}
+		for _, file := range files {
+			result, err := c.fileService.UploadFile(ctx.Request.Context(), userId, file, oss.MessageImage)
+			if err != nil {
+				zlog.Error(ctx.Request.Context(), "上传AI消息图片失败: "+err.Error())
+				resp.Error(ctx, "图片上传失败", http.StatusInternalServerError)
+				return
+			}
+			uploadedKeys = append(uploadedKeys, result.ObjectKey)
+			req.ImageURLs = append(req.ImageURLs, result.URL)
+		}
 	}
-	info, err := c.aiChatService.StartMessageStream(ctx.Request.Context(), ctx.GetString("Uuid"), req)
+	info, err := c.aiChatService.StartMessageStream(ctx.Request.Context(), userId, req)
 	if err != nil {
 		aiStreamError(ctx, err)
 		return
 	}
+	uploadedKeys = nil
 	resp.Success(ctx, "AI回答任务已启动", info)
 }
 

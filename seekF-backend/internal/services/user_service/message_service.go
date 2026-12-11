@@ -76,22 +76,7 @@ func (s *MessageServiceImpl) GetUserMessageList(ctx context.Context, userOneId s
 	// 构建响应（倒序返回，前端需要反转显示）
 	var rspList []userresp.GetMessageListRespond
 	for _, message := range messageList {
-		rspList = append(rspList, userresp.GetMessageListRespond{
-			Id:         message.Id,
-			Uuid:       message.Uuid,
-			SessionId:  message.SessionId,
-			SendId:     message.SendId,
-			SendName:   message.SendName,
-			SendAvatar: message.SendAvatar,
-			ReceiveId:  message.ReceiveId,
-			Content:    message.Content,
-			Url:        message.Url,
-			Type:       message.Type,
-			FileType:   message.FileType,
-			FileName:   message.FileName,
-			FileSize:   message.FileSize,
-			CreatedAt:  message.CreatedAt.Format("2006-01-02 15:04:05"),
-		})
+		rspList = append(rspList, privateMessageRespond(message))
 	}
 
 	return rspList, total, nil
@@ -103,7 +88,8 @@ func privateMessageRespond(message models.Message) userresp.GetMessageListRespon
 		Id: message.Id, Uuid: message.Uuid, SessionId: message.SessionId, SendId: message.SendId,
 		SendName: message.SendName, SendAvatar: message.SendAvatar, ReceiveId: message.ReceiveId,
 		Type: message.Type, Content: message.Content, Url: message.Url, FileType: message.FileType,
-		FileName: message.FileName, FileSize: message.FileSize, CreatedAt: message.CreatedAt.Format("2006-01-02 15:04:05"),
+		ImageURLs: message.ImageAddresses(),
+		FileName:  message.FileName, FileSize: message.FileSize, CreatedAt: message.CreatedAt.Format("2006-01-02 15:04:05"),
 	}
 }
 
@@ -248,6 +234,7 @@ func (s *MessageServiceImpl) RecallMessage(ctx context.Context, userId, messageI
 		}
 		message.Type = constants.MessageRecalled
 		message.Content, message.Url, message.FileName, message.FileSize, message.FileType, message.Sources, message.Posts = "", "", "", "", "", "", ""
+		message.ImageURLs = nil
 		return nil
 	})
 	return message, err

@@ -2,6 +2,14 @@ package constants
 
 import "time"
 
+// AI聊天上传图片的数量和单文件大小限制。
+const (
+	AIChatImageLimit    = 5
+	AIChatImageMaxBytes = 8 * 1024 * 1024
+	// 单次模型上下文包含的图片总数，包含当前消息。
+	AIChatContextImageLimit = 7
+)
+
 // 知识库正文分块参数。
 const (
 	// 每块最多500个Unicode字符。

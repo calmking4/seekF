@@ -10,7 +10,7 @@
             </button>
         </header>
         <div class="sources-scroll">
-            <div class="sources-grid">
+            <div class="grid grid-cols-2 items-start gap-x-4">
                 <button v-for="post in posts" :key="post.id" class="source-card" @click="openPost(post)">
                     <div class="source-cover" :class="{ 'without-cover': !getPostCover(post) }">
                         <div v-if="post.is_blocked_by || post.is_unavailable" class="flex flex-col items-center gap-2 text-gray-400"><Icon name="mdi:account-lock-outline" class="text-4xl" /><span class="text-xs">内容暂不可见</span></div>
@@ -89,8 +89,7 @@ const markCoverFailed = post => {
 .close-sources { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: none; border-radius: 50%; background: transparent; color: #666; cursor: pointer; }
 .close-sources:hover { background: #f3f4f6; }
 .sources-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 22px 24px; overscroll-behavior: contain; }
-.sources-grid { columns: 2; column-gap: 16px; }
-.source-card { display: inline-block; width: 100%; margin: 0 0 22px; padding: 0; border: none; background: transparent; text-align: left; cursor: pointer; break-inside: avoid; vertical-align: top; }
+.source-card { margin: 0 0 22px; padding: 0; border: none; background: transparent; text-align: left; cursor: pointer; }
 .source-cover { position: relative; overflow: hidden; border: 1px solid #f0f0f0; border-radius: 12px; background: #f8f9fa; }
 .source-cover img { display: block; width: 100%; height: auto; max-height: 300px; object-fit: cover; transition: transform .2s ease; }
 .source-card:hover .source-cover img { transform: scale(1.025); }

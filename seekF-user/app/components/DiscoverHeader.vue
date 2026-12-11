@@ -5,8 +5,8 @@
         <form class="flex items-center rounded-full px-3 gap-2" :class="immersive ? 'border border-gray-200 bg-white py-3 shadow-[0_8px_32px_rgba(0,0,0,0.04)] sm:py-4' : 'bg-gray-100 py-2'" @submit.prevent="search(keyword)">
           <Icon name="mdi:magnify" class="text-gray-400 text-lg flex-shrink-0" />
           <input v-model="keyword" type="text" aria-label="搜索发现内容" placeholder="搜索" class="bg-transparent outline-none text-sm w-full text-gray-700 placeholder-gray-400" @focus="showPanel = true" @keydown.esc="showPanel = false" />
-          <button type="button" aria-label="以图搜帖" title="以图搜帖" class="shrink-0 rounded-full p-1 text-gray-500 hover:text-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" @click="showPanel = false; imageSearchOpen = true">
-            <Icon name="mdi:camera-outline" class="text-xl" />
+          <button type="button" aria-label="以图搜帖" title="以图搜帖" class="mr-2 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-gray-400 hover:text-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" @click="showPanel = false; imageSearchOpen = true">
+            <Icon name="mdi:camera-outline" class="text-lg" />
           </button>
         </form>
         <Transition name="search-panel" @before-enter="element => { element.inert = false }" @before-leave="element => { element.inert = true }">

@@ -233,7 +233,7 @@ func (d *SessionDAOImpl) RefreshPrivateMessagePreview(ctx context.Context, sendI
 	return d.db.WithContext(ctx).Model(&models.Session{}).
 		Where("(send_id = ? AND receive_id = ?) OR (send_id = ? AND receive_id = ?)", sendId, receiveId, receiveId, sendId).
 		Updates(map[string]interface{}{
-			"last_message":    gorm.Expr("COALESCE((SELECT CASE WHEN m.type = 9 THEN '撤回了一条消息' WHEN m.type = 2 THEN CONCAT('[文件]', m.file_name) ELSE m.content END" + latest + ", '')"),
+			"last_message":    gorm.Expr("COALESCE((SELECT CASE WHEN m.type = 9 THEN '撤回了一条消息' WHEN m.type = 2 AND JSON_LENGTH(m.image_urls) > 0 THEN '[图片]' WHEN m.type = 2 THEN CONCAT('[文件]', m.file_name) ELSE m.content END" + latest + ", '')"),
 			"last_message_at": gorm.Expr("(SELECT m.created_at" + latest),
 		}).Error
 }

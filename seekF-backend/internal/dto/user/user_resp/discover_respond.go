@@ -39,6 +39,12 @@ type ListPostsRespond struct {
 	Total int64      `json:"total"`
 }
 
+// SearchPostsByImageRespond 返回合并去重的帖子及未能完成搜索的图片序号。
+type SearchPostsByImageRespond struct {
+	ListPostsRespond
+	FailedImages []int `json:"failed_images,omitempty"`
+}
+
 type PostDetailRespond struct {
 	SupportOnly      int8     `json:"support_only"`
 	CanPlay          bool     `json:"can_play"`

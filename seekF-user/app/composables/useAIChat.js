@@ -68,12 +68,12 @@ export const useAIChat = () => {
     }
 
     // 发起请求不自动重试，刷新恢复只订阅已有任务，避免重复调用模型。
-    const startGeneration = async (sessionId, content, modelType, imageFile, useKnowledge, useWebSearch) => {
+    const startGeneration = async (sessionId, content, modelType, imageFiles, useKnowledge, useWebSearch) => {
         const body = new FormData()
         body.append('session_id', sessionId)
         body.append('content', content)
         body.append('model_type', modelType)
-        if (imageFile) body.append('image', imageFile)
+        for (const image of imageFiles) body.append('image', image)
         if (useKnowledge) body.append('use_knowledge', 'true')
         if (useWebSearch) body.append('use_web_search', 'true')
         const response = await fetch(`${apiBase}/user/aichat/startGeneration`, { method: 'POST', body, credentials: 'include' })

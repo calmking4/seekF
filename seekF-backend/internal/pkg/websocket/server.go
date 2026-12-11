@@ -131,7 +131,8 @@ func (s *Server) handlePrivateMessage(client *Client, request userreq.ChatMessag
 		SessionId: message.SessionId, SendId: message.SendId, SendName: message.SendName,
 		SendAvatar: message.SendAvatar, ReceiveId: message.ReceiveId, Type: message.Type,
 		Content: message.Content, Url: message.Url, FileType: message.FileType,
-		FileName: message.FileName, FileSize: message.FileSize, CreatedAt: message.CreatedAt.Format("2006-01-02 15:04:05"),
+		ImageURLs: message.ImageAddresses(),
+		FileName:  message.FileName, FileSize: message.FileSize, CreatedAt: message.CreatedAt.Format("2006-01-02 15:04:05"),
 	}
 	if message.Type == constants.MessageRecalled {
 		client.sendJSON(ctx, map[string]interface{}{"type": "message_recalled", "uuid": message.Uuid, "send_id": message.SendId, "receive_id": message.ReceiveId, "client_msg_id": request.ClientMessageId})

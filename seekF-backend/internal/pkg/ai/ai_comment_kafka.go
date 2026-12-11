@@ -187,10 +187,10 @@ func (c *aiCommentConsumer) processAIComment(payload AICommentPayload, commentUU
 		userMsg = schema.UserMessage(payload.Content)
 	}
 
-	// 6. 调用glm-4v多模态模型（非流式）
-	chatModel := GetModelPool().GetModel("glm-4v")
+	// 6. 调用GLM模型生成评论回复（非流式）
+	chatModel := GetModelPool().GetModel("glm")
 	if chatModel == nil {
-		zlog.Error(ctx, "AI评论: glm-4v模型不可用")
+		zlog.Error(ctx, "AI评论: GLM模型不可用")
 		return fmt.Errorf("AI评论处理失败，帖子=%s", payload.PostUuid)
 	}
 

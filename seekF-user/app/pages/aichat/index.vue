@@ -180,11 +180,11 @@
                             <!-- 用户消息 -->
                             <div v-else class="user-message">
                                 <!-- 图片消息 -->
-                                <div v-if="msg.type === 2 && msg.url && isImageUrl(msg.url)">
-                                    <img :src="msg.url" class="max-w-[200px] rounded-lg cursor-pointer" @click="previewImage(msg.url)" />
+                                <div v-if="msg.imageURLs?.length" class="flex flex-wrap gap-2">
+                                    <img v-for="(url, index) in msg.imageURLs" :key="index" :src="url" :alt="'聊天图片 ' + (index + 1)" class="max-w-[200px] rounded-lg cursor-pointer" @click="previewImage(url)" />
                                 </div>
                                 <!-- 图片和提问文字同时展示 -->
-                                <p v-if="msg.content && msg.content !== '图片'" class="m-0 whitespace-pre-wrap" :class="{ 'mt-3': msg.type === 2 && msg.url && isImageUrl(msg.url) }">
+                                <p v-if="msg.content && msg.content !== '图片'" class="m-0 whitespace-pre-wrap" :class="{ 'mt-3': msg.imageURLs?.length }">
                                     {{ msg.content }}
                                 </p>
                             </div>
@@ -211,9 +211,11 @@
                 <div class="input-wrapper">
                     <div class="input-box">
                         <!-- 图片预览 -->
-                        <div v-if="selectedImage" class="relative inline-block mb-3">
-                            <img :src="selectedImagePreview" class="h-16 w-16 object-cover rounded-lg border border-gray-200" />
-                            <button class="remove-img-btn" @click="removeImage">×</button>
+                        <div v-if="selectedImages.length" class="mb-3 flex flex-wrap gap-2">
+                            <div v-for="(attachment, index) in selectedImages" :key="attachment.preview" class="relative inline-block">
+                                <img :src="attachment.preview" :alt="'待发送图片 ' + (index + 1)" class="h-16 w-16 object-cover rounded-lg border border-gray-200" />
+                                <button type="button" class="remove-img-btn" :aria-label="'移除图片 ' + (index + 1)" :disabled="creatingSession" @click="removeImage(index)">×</button>
+                            </div>
                         </div>
 
                         <textarea
@@ -223,6 +225,7 @@
                             placeholder="搜索或者输入任何问题"
                             @keydown.enter.prevent="sendMessage"
                             @input="autoResize"
+                            @paste="pasteImages"
                         />
 
                         <div class="input-footer flex-wrap gap-x-3 gap-y-3">
@@ -239,12 +242,10 @@
                                     <div v-if="showUpload" class="dropdown-menu">
                                         <div
                                             class="menu-item"
-                                            :class="{ 'menu-item-disabled': !canUploadImage }"
-                                            @click="canUploadImage && chooseImage()"
+                                            @click="chooseImage"
                                         >
                                             <Icon name="uil:image" class="mr-2" />
                                             本地图片
-                                            <span v-if="!canUploadImage" class="text-xs text-gray-400 ml-2">仅支持图片模型</span>
                                         </div>
                                     </div>
                                 </div>
@@ -285,7 +286,6 @@
                                         <div class="menu-item" @click="selectModel('deepseek')">DeepSeek</div>
                                         <div class="menu-item" @click="selectModel('qwen')">Qwen</div>
                                         <div class="menu-item" @click="selectModel('glm')">GLM</div>
-                                        <div class="menu-item" @click="selectModel('glm-4v')">GLM-4.6V(图片)</div>
                                         <div class="menu-item" @click="selectModel('qwen-local')">Qwen3.5-9B(本地)</div>
                                     </div>
                                 </div>
@@ -301,7 +301,7 @@
                                 />
                                 <button
                                     class="send-btn"
-                                    :disabled="creatingSession || isStreaming || voiceBusy || (!inputMessage.trim() && !selectedImage)"
+                                    :disabled="creatingSession || isStreaming || voiceBusy || (!inputMessage.trim() && !selectedImages.length)"
                                     @click="sendMessage"
                                 >
                                     <Icon name="uil:message" class="text-xl" />
@@ -312,7 +312,8 @@
                         <input
                             ref="fileInput"
                             type="file"
-                            accept="image/*"
+                            accept="image/jpeg,image/png,image/webp"
+                            multiple
                             style="display:none"
                             @change="handleFileChange"
                         />
@@ -430,7 +431,9 @@ const isStreaming = computed(() => {
     const sid = currentSession.value?.sessionId
     return sid ? activeStreamSessions.value.has(sid) || restoringStreamSession.value === sid : false
 })
-const selectedImage = ref(null)
+const selectedImages = ref([])
+const chatImageLimit = 5
+const chatImageMaxBytes = 8 * 1024 * 1024
 // 浏览器保存两个开关，刷新或重新进入页面时直接恢复，默认关闭。
 const useKnowledgeBase = useCookie('seekf_ai_knowledge', {
     default: () => false, maxAge: 60 * 60 * 24 * 365, sameSite: 'lax'
@@ -482,7 +485,6 @@ const currentModelName = computed(() => {
         'deepseek': 'DeepSeek',
         'qwen': 'Qwen',
         'glm': 'GLM',
-        'glm-4v': 'GLM-4.6V',
         'qwen-local': 'Qwen3.5-9B'
     }
     return modelMap[currentSession.value?.modelType] || 'DeepSeek'
@@ -494,12 +496,6 @@ const currentSessionTitle = computed(() => {
     if (activeIndex.value === -1) return 'AI 助手'
     const session = sessionList.value[activeIndex.value]
     return session?.firstMessage || '新会话'
-})
-
-// 是否可以上传图片（仅 GLM-4.6V 和 Qwen3.5-9B 支持）
-const canUploadImage = computed(() => {
-    const modelType = currentSession.value?.modelType
-    return modelType === 'glm-4v' || modelType === 'qwen-local'
 })
 
 const goToKnowledge = () => {
@@ -663,11 +659,6 @@ watch(() => currentSession.value?.sessionId, () => {
     clearTimeout(highlightTimer)
 }, { flush: 'sync' })
 
-const selectedImagePreview = computed(() => {
-    if (!selectedImage.value) return ''
-    return URL.createObjectURL(selectedImage.value)
-})
-
 // 选择模型
 const selectModel = (model) => {
     const session = currentSession.value
@@ -679,26 +670,48 @@ const selectModel = (model) => {
 
 // 选择图片
 const chooseImage = () => {
+    if (creatingSession.value) return
     fileInput.value?.click()
     showUpload.value = false
 }
 
 // 文件选择变化
 const handleFileChange = (event) => {
-    const file = event.target.files[0]
-    if (file) {
-        selectedImage.value = file
-    }
+    addImages(Array.from(event.target.files || []))
     // 清空 input 以便重复选择同一文件
     event.target.value = ''
 }
 
-// 移除图片
-const removeImage = () => {
-    if (selectedImage.value) {
-        URL.revokeObjectURL(selectedImagePreview.value)
-        selectedImage.value = null
+// 选图和粘贴共用同一套附件校验。
+const addImages = (files) => {
+    if (creatingSession.value || !files.length) return
+    const valid = files.filter(file => ['image/jpeg', 'image/png', 'image/webp'].includes(file.type) && file.size > 0 && file.size <= chatImageMaxBytes)
+    if (valid.length !== files.length) ElMessage.warning('请选择不超过 8 MB 的 JPEG、PNG 或 WebP 图片')
+    const remaining = chatImageLimit - selectedImages.value.length
+    if (valid.length > remaining) ElMessage.warning(`每条消息最多上传 ${chatImageLimit} 张图片`)
+    for (const file of valid.slice(0, remaining)) {
+        selectedImages.value.push({ file, preview: URL.createObjectURL(file) })
     }
+}
+
+const pasteImages = (event) => {
+    const files = Array.from(event.clipboardData?.items || [])
+        .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+        .map(item => item.getAsFile())
+        .filter(Boolean)
+    if (!files.length) return
+    if (!event.clipboardData.getData('text/plain')) event.preventDefault()
+    addImages(files)
+}
+
+const removeImage = (index) => {
+    const [attachment] = selectedImages.value.splice(index, 1)
+    if (attachment) URL.revokeObjectURL(attachment.preview)
+}
+
+const clearImages = () => {
+    for (const attachment of selectedImages.value) URL.revokeObjectURL(attachment.preview)
+    selectedImages.value = []
 }
 
 // 判断 URL 是否为图片
@@ -864,7 +877,7 @@ const loadMessageList = async (sessionId, cursor = '', direction = 'prev') => {
             sendTime: msg.created_at,
             isSelf: msg.send_id && !msg.send_id.startsWith('A'),
             type: msg.type,
-            url: msg.url || '',
+            imageURLs: msg.image_urls?.length ? msg.image_urls : msg.type === 2 && isImageUrl(msg.url) ? [msg.url] : [],
             sources: msg.sources ? JSON.parse(msg.sources) : [],
             posts: msg.posts ? JSON.parse(msg.posts) : []
         }))
@@ -980,7 +993,7 @@ const resumeSessionStream = async (sessionId, streamId) => {
             saveCurrentSessionCache()
             return
         }
-        currentSession.value.modelType = info.model_type
+        currentSession.value.modelType = info.model_type === 'glm-4v' ? 'glm' : info.model_type
         attachSessionStream(info)
     } catch (error) {
         if (currentSession.value?.sessionId !== sessionId) return
@@ -997,8 +1010,8 @@ const sendMessage = async () => {
     let session = currentSession.value
     if (!session) return
     const content = inputMessage.value.trim()
-    const imageFile = selectedImage.value
-    if (!content && !imageFile) return
+    const imageFiles = selectedImages.value.map(attachment => attachment.file)
+    if (!content && !imageFiles.length) return
     const modelType = session.modelType
     const knowledgeEnabled = useKnowledgeBase.value
     const webSearchEnabled = useWebSearch.value
@@ -1013,17 +1026,17 @@ const sendMessage = async () => {
             draftSession.value = null
             await syncSessionRoute(session.sessionId)
         }
-        const info = await aiChat.startGeneration(session.sessionId, content, modelType, imageFile, knowledgeEnabled, webSearchEnabled)
+        const info = await aiChat.startGeneration(session.sessionId, content, modelType, imageFiles, knowledgeEnabled, webSearchEnabled)
         if (pageDisposed) return
         rememberSessionStream(info)
         session.firstMessage ||= content || '图片'
         messageList.value.push({
             messageId: info.user_message_id, content: content || '图片', senderName: '我',
             sendTime: new Date().toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }),
-            isSelf: true, type: imageFile ? 2 : 0, url: imageFile ? URL.createObjectURL(imageFile) : ''
+            isSelf: true, type: imageFiles.length ? 2 : 0, imageURLs: info.image_urls || []
         })
         inputMessage.value = ''
-        if (imageFile) removeImage()
+        clearImages()
         if (textareaRef.value) textareaRef.value.style.height = 'auto'
         attachSessionStream(info)
         followLatest.value = true
@@ -1120,6 +1133,7 @@ onDeactivated(() => {
 
 onUnmounted(() => {
     pageDisposed = true
+    clearImages()
     clearTimeout(highlightTimer)
     document.removeEventListener('click', closeMenus)
     document.removeEventListener('keydown', handleSourcesKeydown)
@@ -1318,8 +1332,9 @@ onUnmounted(() => {
 :deep(.search-sources-trigger.active) { color: #374151; background: #eceff3; }
 .post-sources-trigger:focus-visible,
 :deep(.search-sources-trigger:focus-visible) { outline: 2px solid #0073ff; outline-offset: 2px; }
-.source-avatars { display: flex; flex-shrink: 0; padding-left: 4px; }
-.source-avatars img { width: 20px; height: 20px; margin-left: -4px; border: 2px solid #f7f7f7; border-radius: 50%; object-fit: cover; }
+.source-avatars { display: flex; flex-shrink: 0; }
+.source-avatars img { width: 20px; height: 20px; max-width: none; flex: 0 0 20px; border: 2px solid #f7f7f7; border-radius: 50%; object-fit: cover; }
+.source-avatars img + img { margin-left: -4px; }
 .post-sources-backdrop { display: none; }
 .post-sources-shell {
     --post-sources-width: clamp(320px, 30vw, 420px);
@@ -1601,16 +1616,6 @@ textarea {
 
 .menu-item:hover {
     background: #f5f5f5;
-}
-
-.menu-item-disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-    color: #9ca3af;
-}
-
-.menu-item-disabled:hover {
-    background: transparent;
 }
 
 .send-btn {

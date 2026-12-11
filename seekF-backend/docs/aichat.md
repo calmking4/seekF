@@ -50,7 +50,7 @@ sequenceDiagram
 
 例如，用户先说“我准备去北京”，再问“那里天气怎么样”，后端把两轮对话一起传给模型，模型才能理解“那里”指北京。历史条数有限，实际可用输入还受所选模型的长度限制。
 
-模型池在后端启动时创建并复用客户端，提供 `deepseek`、`qwen`、`glm`、`glm-4v`、`qwen-local` 这些模型类型，是否可用取决于配置和初始化结果。客户端负责访问模型服务，聊天记录保存在 MySQL。
+AI 聊天提供 `deepseek`、`qwen`、`glm`、`qwen-local`。模型池在启动时创建并复用客户端，选项可用性取决于配置和初始化结果。聊天记录保存在 MySQL。
 
 图片消息先上传 OSS，再将图片地址和文字交给模型；哪些模型支持图片，由 `[aiModelConfig]` 的 `multimodalModels` 配置判断。
 
@@ -215,7 +215,7 @@ flowchart TD
 | `session_id` | 必填，会话编号 |
 | `model_type` | 必填，选择模型类型 |
 | `content` | 提问文字 |
-| `image` | 可选图片文件，上传后由后端取得地址 |
+| `image` | 可重复的可选图片字段，最多 5 张。支持 JPEG、PNG、WebP，单张最大 8 MB |
 | `image_url` | 已有图片地址；图片能否作为输入取决于模型配置 |
 | `use_knowledge` | 是否检索用户知识库 |
 | `use_web_search` | 是否允许网页搜索工具 |
@@ -226,7 +226,7 @@ flowchart TD
 
 ## 7. 配置和代码位置
 
-模型参数位于 `config/config.toml` 的 `[aiModelConfig]`，包含模型名称、API 地址和多模态模型列表。`.env` 加载的非空环境变量可覆盖相应配置，例如 `DEEPSEEK_API_KEY`、`QWEN_API_KEY`、`GLM_API_KEY`、`QWEN_LOCAL_BASE_URL`。
+在线聊天模型名称由 `.env` 或部署环境的 `DEEPSEEK_MODEL`、`QWEN_MODEL`、`GLM_MODEL` 提供。聊天页支持选择或粘贴图片，后端按顺序将图片与文字一起传给选中的模型。历史消息通过 `image_urls` 返回图片列表，旧单图消息可从 `url` 读取。
 
 MCP 子进程命令和工作目录分别读取 `MCP_SERVER_COMMAND`、`MCP_SERVER_WORKDIR`，未设置时使用 `go run ./cmd/mcp-server` 和当前目录；当前客户端不读取 TOML 的 `[mcpConfig]`。天气、汇率、网页搜索分别使用相应的外部服务密钥。运行后端和默认 MCP 子进程时，工作目录应为 `seekF-backend/`，以便读取配置和找到入口。
 

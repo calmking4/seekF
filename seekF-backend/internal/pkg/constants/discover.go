@@ -85,6 +85,8 @@ const (
 	// 已编码资源向量的缓存有效期。
 	DiscoverImageVectorCacheTTL = 7 * 24 * time.Hour
 	DiscoverImageQueryMaxBytes  = 10 * 1024 * 1024
+	// 每次发现页图片搜索最多接收三张图片。
+	DiscoverImageQueryLimit     = 3
 	DiscoverImageMaxPixels      = 32 * 1000 * 1000
 	DiscoverImageCandidateLimit = 100
 	DiscoverImageResultLimit    = 20

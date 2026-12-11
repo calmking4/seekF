@@ -243,6 +243,7 @@ export const useWebSocket = () => {
     }
     const sendTextMessage = (sessionId, content, receiveId) => sendPrivateMessage({ session_id: sessionId, type: 0, content, receive_id: receiveId })
     const sendFileMessage = (sessionId, url, fileName, fileSize, fileType, receiveId) => sendPrivateMessage({ session_id: sessionId, type: 2, url, file_name: fileName, file_size: fileSize, file_type: fileType, receive_id: receiveId })
+    const sendImageMessage = (sessionId, imageURLs, receiveId) => sendPrivateMessage({ session_id: sessionId, type: 2, image_urls: imageURLs, file_type: 'image', receive_id: receiveId })
 
-    return { isConnected, sendFailures, connect, disconnect, send, onMessage, clearCallbacks, removeMessageCallback, sendTextMessage, sendFileMessage, retryPrivateMessage, getPendingMessages, reconcilePrivateMessages }
+    return { isConnected, sendFailures, connect, disconnect, send, onMessage, clearCallbacks, removeMessageCallback, sendTextMessage, sendFileMessage, sendImageMessage, retryPrivateMessage, getPendingMessages, reconcilePrivateMessages }
 }

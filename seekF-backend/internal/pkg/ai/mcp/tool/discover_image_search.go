@@ -40,6 +40,7 @@ func (t *DiscoverImageSearchTool) GetDiscoverImageSearchTool() mcp.Tool {
 	return mcp.NewTool(
 		DiscoverImageSearchToolName,
 		mcp.WithDescription("当用户要求根据聊天图片查找 seekF 站内相关帖子时使用。图片由聊天后台提供。普通识图或描述图片无需调用。"),
+		mcp.WithNumber("image_index", mcp.Description("只有用户指定某一张图片时才传入从1开始的序号。省略时逐张搜索所有图片。")),
 	)
 }
 
@@ -55,7 +56,7 @@ func (t *DiscoverImageSearchTool) HandleDiscoverImageSearchRequest(ctx context.C
 	}
 	image, _ := arguments["_image_object_key"].(string)
 	if image == "" {
-		return mcp.NewToolResultText("请在当前消息上传要搜索的图片"), nil
+		return mcp.NewToolResultText("请指定要搜索的图片序号，或上传一张图片"), nil
 	}
 	posts, err := t.searchPosts(ctx, viewer, image)
 	if err != nil {

@@ -14,6 +14,8 @@ const (
 const (
 	// 文字消息最多字符数。
 	PrivateChatContentLimit = 10000
+	// 单条私聊图片消息可包含的图片数量。
+	PrivateChatImageLimit = 9
 	// 请求编号最多字节数。
 	PrivateChatRequestIDLimit = 64
 	// 单个WebSocket请求最多字节数。

@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -115,16 +117,37 @@ func (s *SessionServiceImpl) SendPrivateMessage(ctx context.Context, userId stri
 		if strings.TrimSpace(req.Content) == "" || utf8.RuneCountInString(req.Content) > constants.PrivateChatContentLimit {
 			return nil, fmt.Errorf("私信内容不能为空且不能超过%d个字符", constants.PrivateChatContentLimit)
 		}
-		req.Url, req.FileName, req.FileSize, req.FileType = "", "", "0B", ""
+		req.Url, req.FileName, req.FileSize, req.FileType, req.ImageURLs = "", "", "0B", "", nil
 	} else {
-		parsed, err := url.Parse(req.Url)
-		if err != nil || len(req.Url) > 255 || !(strings.HasPrefix(req.Url, "/static/") || (parsed.Host != "" && (parsed.Scheme == "https" || parsed.Scheme == "http"))) {
+		if len(req.ImageURLs) == 0 {
+			legacy := models.Message{Type: req.Type, Url: req.Url, FileType: req.FileType}
+			req.ImageURLs = legacy.ImageAddresses()
+		}
+		if len(req.ImageURLs) > constants.PrivateChatImageLimit {
+			return nil, fmt.Errorf("每条消息最多发送%d张图片", constants.PrivateChatImageLimit)
+		}
+		if len(req.ImageURLs) > 0 {
+			for _, imageURL := range req.ImageURLs {
+				if !validPrivateAttachmentURL(imageURL) {
+					return nil, fmt.Errorf("图片地址无效")
+				}
+			}
+			req.Url = ""
+		} else if !validPrivateAttachmentURL(req.Url) {
 			return nil, fmt.Errorf("文件地址无效")
 		}
 		if utf8.RuneCountInString(req.FileName) > 50 || len(req.FileType) > 10 || len(req.FileSize) > 20 {
 			return nil, fmt.Errorf("文件描述超过长度限制")
 		}
 		req.Content = ""
+	}
+	var imageURLs json.RawMessage
+	if len(req.ImageURLs) > 0 {
+		data, err := json.Marshal(req.ImageURLs)
+		if err != nil {
+			return nil, fmt.Errorf("保存私聊图片地址失败: %w", err)
+		}
+		imageURLs = data
 	}
 	uuid := "M" + util.GetNowAndLenRandomString(11)
 	if req.ClientMessageId != "" {
@@ -154,8 +177,14 @@ func (s *SessionServiceImpl) SendPrivateMessage(ctx context.Context, userId stri
 			if existing.SendId != userId || existing.ReceiveId != req.ReceiveId {
 				return fmt.Errorf("消息请求编号冲突")
 			}
+			existingImages := existing.ImageAddresses()
+			existingURL := existing.Url
+			if len(existingImages) > 0 {
+				existingURL = ""
+			}
 			if existing.Type != constants.MessageRecalled && existing.SendDeletedAt == nil &&
-				(existing.Type != req.Type || existing.Content != req.Content || existing.Url != req.Url || existing.FileName != req.FileName || existing.FileSize != req.FileSize || existing.FileType != req.FileType) {
+				(existing.Type != req.Type || existing.Content != req.Content || existingURL != req.Url || !slices.Equal(existingImages, req.ImageURLs) ||
+					existing.FileName != req.FileName || existing.FileSize != req.FileSize || existing.FileType != req.FileType) {
 				return fmt.Errorf("相同消息请求编号不能发送不同内容")
 			}
 			result.Message, result.Duplicate = existing, true
@@ -188,7 +217,8 @@ func (s *SessionServiceImpl) SendPrivateMessage(ctx context.Context, userId stri
 		sender := profiles[userId]
 		message := models.Message{
 			Uuid: uuid, SessionId: owned.Uuid, Type: req.Type, Content: req.Content, Url: req.Url,
-			SendId: userId, SendName: sender.Nickname, SendAvatar: sender.Avatar, ReceiveId: req.ReceiveId,
+			ImageURLs: imageURLs,
+			SendId:    userId, SendName: sender.Nickname, SendAvatar: sender.Avatar, ReceiveId: req.ReceiveId,
 			FileName: req.FileName, FileSize: req.FileSize, FileType: req.FileType, Status: 1, CreatedAt: time.Now(),
 		}
 		if err := messages.CreateMessage(ctx, &message); err != nil {
@@ -204,6 +234,15 @@ func (s *SessionServiceImpl) SendPrivateMessage(ctx context.Context, userId stri
 		return nil, err
 	}
 	return result, nil
+}
+
+// validPrivateAttachmentURL 校验私聊文件地址类型及长度。
+func validPrivateAttachmentURL(value string) bool {
+	if value == "" || len(value) > 255 {
+		return false
+	}
+	parsed, err := url.Parse(value)
+	return err == nil && (strings.HasPrefix(value, "/static/") || (parsed.Host != "" && (parsed.Scheme == "https" || parsed.Scheme == "http")))
 }
 
 // ensurePrivateSession 在双方用户已锁定的事务内创建或恢复会话，避免并发打开与发送重复建会话。

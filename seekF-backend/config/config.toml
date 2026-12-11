@@ -95,7 +95,6 @@ qwenBaseUrl = ""
 glmApiKey = ""
 glmModel = ""
 glmBaseUrl = ""
-glm4vModel = "glm-4.6v"
 
 qwenLocalApiKey = ""
 qwenLocalModel = ""
@@ -107,10 +106,6 @@ rerankModel = "qwen3-rerank"
 ttsModel = "glm-tts"
 ttsVoice = "chuichui"
 asrModel = "glm-asr-2512"
-
-# 多模态模型列表（支持图片输入的模型）
-multimodalModels = ["glm-4v", "qwen-local"]
-
 
 [qdrantConfig]
 host = "localhost"

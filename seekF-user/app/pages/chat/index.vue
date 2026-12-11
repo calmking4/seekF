@@ -132,8 +132,8 @@
                       </el-avatar>
                     </NuxtLink>
                     <div class="bubble bubble-left outline-none focus-visible:ring-2 focus-visible:ring-gray-400" tabindex="0" aria-haspopup="menu" @contextmenu.prevent.stop="openMessageMenu($event, msg)" @keydown="handleMessageMenuKey($event, msg)">
-                      <div v-if="msg.isImage || isImageUrl(msg.content)">
-                        <img :src="msg.content" class="max-w-full rounded cursor-pointer hover:opacity-90" style="max-height: 200px;" @load="restoreHistoryPosition" @error="restoreHistoryPosition" @click="previewImage(msg.content)" />
+                      <div v-if="msg.imageURLs?.length" class="flex flex-wrap gap-2">
+                        <img v-for="(url, index) in msg.imageURLs" :key="index" :src="url" :alt="'聊天图片 ' + (index + 1)" class="max-h-[200px] max-w-full rounded cursor-pointer hover:opacity-90" @load="restoreHistoryPosition" @error="restoreHistoryPosition" @click="previewImages(msg.imageURLs, index)" />
                       </div>
                       <p v-else class="text-sm">{{ msg.content }}</p>
                       <p class="text-xs text-gray-400 text-right mt-1">{{ formatTime(msg.sendTime) }}</p>
@@ -146,8 +146,8 @@
                       <svg viewBox="0 0 24 24" fill="currentColor" class="h-5 w-5" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 5a1 1 0 0 1 1 1v5a1 1 0 1 1-2 0V8a1 1 0 0 1 1-1Zm0 9a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z" clip-rule="evenodd" /></svg>
                     </button>
                     <div class="bubble bubble-right outline-none focus-visible:ring-2 focus-visible:ring-gray-400" tabindex="0" aria-haspopup="menu" @contextmenu.prevent.stop="openMessageMenu($event, msg)" @keydown="handleMessageMenuKey($event, msg)">
-                      <div v-if="msg.isImage || isImageUrl(msg.content)">
-                        <img :src="msg.content" class="max-w-full rounded cursor-pointer hover:opacity-90" style="max-height: 200px;" @load="restoreHistoryPosition" @error="restoreHistoryPosition" @click="previewImage(msg.content)" />
+                      <div v-if="msg.imageURLs?.length" class="flex flex-wrap gap-2">
+                        <img v-for="(url, index) in msg.imageURLs" :key="index" :src="url" :alt="'聊天图片 ' + (index + 1)" class="max-h-[200px] max-w-full rounded cursor-pointer hover:opacity-90" @load="restoreHistoryPosition" @error="restoreHistoryPosition" @click="previewImages(msg.imageURLs, index)" />
                       </div>
                       <p v-else class="text-sm">{{ msg.content }}</p>
                       <p class="msg-time text-xs text-right mt-1">{{ formatTime(msg.sendTime) }}</p>
@@ -181,13 +181,13 @@
               <button class="toolbar-btn" title="发送图片" @click="triggerImageUpload">
                 <Icon name="tabler:photo" class="text-2xl" />
               </button>
-              <input ref="imageInputRef" type="file" accept="image/*" class="hidden" @change="handleImageUpload" />
+              <input ref="imageInputRef" type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple class="hidden" @change="handleImageUpload" />
             </div>
             <!-- 待发送图片预览 -->
             <div v-if="pendingImages.length > 0" class="pending-images">
               <div v-for="(img, index) in pendingImages" :key="index" class="pending-image-item">
                 <img :src="img.preview" class="pending-image-thumb" />
-                <button class="pending-image-remove" @click="removePendingImage(index)">
+                <button class="pending-image-remove" :disabled="sendingImages" @click="removePendingImage(index)">
                   <Icon name="uil:times" class="text-xs" />
                 </button>
               </div>
@@ -203,7 +203,7 @@
             <div class="mt-3 flex shrink-0 items-center justify-end">
               <button
                 class="send-btn"
-                :disabled="(!inputMessage.trim() && pendingImages.length === 0) || !messageSocketConnected"
+                :disabled="sendingImages || (!inputMessage.trim() && pendingImages.length === 0) || !messageSocketConnected"
                 @click="sendMessage"
               >
                 <Icon name="uil:message" class="text-base" />
@@ -220,8 +220,8 @@
     <!-- 图片预览组件 -->
     <el-image-viewer
       v-if="showImageViewer"
-      :url-list="[previewImageUrl]"
-      :initial-index="0"
+      :url-list="previewImageURLs"
+      :initial-index="previewImageIndex"
       :hide-on-click-modal="true"
       @close="showImageViewer = false"
     />
@@ -275,7 +275,7 @@ const commitMessageExit = key => {
   const index = messageList.value.findIndex(message => message.messageId === job.id)
   if (index === -1) return
   if (job.action === 'delete') messageList.value.splice(index, 1)
-  else Object.assign(messageList.value[index], { isRecalled: true, isImage: false, content: '', isExiting: false, animateEntrance: false })
+  else Object.assign(messageList.value[index], { isRecalled: true, imageURLs: [], content: '', isExiting: false, animateEntrance: false })
 }
 
 // finishMessageExit 淡出后先收起占位，再提交删除或撤回状态。
@@ -427,9 +427,9 @@ const restoreLocalMessages = receiveId => {
     const tempId = 'temp_' + request.client_msg_id
     messageList.value.push({
       clientMessageId: request.client_msg_id, messageId: tempId, renderKey: tempId,
-      content: request.type === 2 ? request.url : request.content,
+      ...privateMessageMedia(request),
       senderName: '我', avatar: currentUserAvatar.value, sendTime: request.created_at,
-      isSelf: true, isImage: request.type === 2 && isImageUrl(request.url), animateEntrance: false
+      isSelf: true, animateEntrance: false
     })
   }
 }
@@ -485,6 +485,7 @@ const insertEmoji = async emoji => {
   input.setSelectionRange(result.caret, result.caret)
 }
 const pendingImages = ref([]) // 待发送的图片列表
+const sendingImages = ref(false)
 
 const currentChat = computed(() => {
   if (activeIndex.value === -1) return {}
@@ -704,7 +705,8 @@ const stopResize = () => {
 
 // 图片预览状态
 const showImageViewer = ref(false)
-const previewImageUrl = ref('')
+const previewImageURLs = ref([])
+const previewImageIndex = ref(0)
 const hasMore = ref(true)
 const loadingMore = ref(false)
 const currentPage = ref(1)
@@ -970,10 +972,7 @@ const loadMessageList = async (receiveId, page = 1) => {
       totalMessages.value = data.data?.total || 0
 
       const messages = list.filter(msg => !deletedMessages.has(recallKey(msg.uuid))).map(msg => {
-        // 文件消息(type=2)使用 url 作为内容，文本消息使用 content
-        const isFileMsg = msg.type === 2
         const isRecalled = msg.type === 9 || recalledMessages.has(recallKey(msg.uuid))
-        const messageContent = isRecalled ? '' : isFileMsg ? (msg.url || msg.content) : msg.content
         const temporary = confirmed[msg.uuid] && messageList.value.find(message => message.clientMessageId === confirmed[msg.uuid])
         return {
           messageId: msg.uuid || msg.messageId,
@@ -981,12 +980,11 @@ const loadMessageList = async (receiveId, page = 1) => {
           renderKey: temporary?.renderKey,
           isRecalled,
           readId: msg.id || '0',
-          content: messageContent,
+          ...privateMessageMedia(msg, isRecalled),
           senderName: msg.send_name || msg.senderName,
           avatar: msg.send_avatar || msg.avatar,
           sendTime: msg.created_at || msg.createdAt,
-          isSelf: msg.send_id === currentUserId.value,
-          isImage: isFileMsg && isImageUrl(messageContent)
+          isSelf: msg.send_id === currentUserId.value
         }
       })
 
@@ -1049,10 +1047,12 @@ const loadMoreMessages = async () => {
 }
 
 const sendMessage = async () => {
-  const hasText = inputMessage.value.trim()
+  if (sendingImages.value) return
+  const draft = inputMessage.value
+  const text = draft.trim()
   const hasImages = pendingImages.value.length > 0
 
-  if (!hasText && !hasImages) return
+  if (!text && !hasImages) return
   if (activeIndex.value === -1) return
 
   const session = currentChat.value
@@ -1062,20 +1062,24 @@ const sendMessage = async () => {
   // 发送待发送的图片
   if (hasImages) {
     const imagesToSend = [...pendingImages.value]
-    pendingImages.value = [] // 清空待发送列表
-
-    for (const img of imagesToSend) {
-      await uploadAndSendImage(img.file)
-      URL.revokeObjectURL(img.preview) // 释放预览 URL
+    sendingImages.value = true
+    try {
+      if (!await uploadAndSendImages(imagesToSend, session, owner)) return
+      for (const image of imagesToSend) {
+        const index = pendingImages.value.indexOf(image)
+        if (index !== -1) removePendingImage(index)
+      }
+    } finally {
+      sendingImages.value = false
     }
   }
 
   // 发送文本消息
-  if (hasText) {
+  if (text) {
     if (owner !== currentUserId.value || currentChat.value?.sessionId !== session.sessionId) return
     const success = ws.sendTextMessage(
       session.sessionId,
-      inputMessage.value.trim(),
+      text,
       session.id
     )
 
@@ -1086,18 +1090,18 @@ const sendMessage = async () => {
         messageId: tempId,
         renderKey: tempId,
         animateEntrance: true,
-        content: inputMessage.value.trim(),
+        ...privateMessageMedia({ type: 0, content: text }),
         senderName: '我',
         avatar: currentUserAvatar.value,
         sendTime: new Date().toISOString(),
         isSelf: true
       })
 
-      session.lastMsg = inputMessage.value.trim()
+      session.lastMsg = text
       session.time = '刚刚'
       session.lastActivity = Date.now()
       reorderSessions()
-      inputMessage.value = ''
+      if (inputMessage.value === draft) inputMessage.value = ''
 
       scrollToBottom(true)
     } else ElMessage.error('消息未能发送，请确认连接和待处理消息数量后重试')
@@ -1109,173 +1113,96 @@ const triggerImageUpload = () => {
   imageInputRef.value?.click()
 }
 
-// 判断是否是图片URL
-const isImageUrl = (url) => {
-  if (!url || typeof url !== 'string') return false
-  return /\.(jpg|jpeg|png|gif|webp)$/i.test(url) || url.includes('message_image')
+// privateMessageMedia 统一还原消息的正文及图片，包括迁移前的单图响应。
+const privateMessageMedia = (msg, isRecalled = false) => {
+  if (isRecalled) return { content: '', imageURLs: [] }
+  const content = msg.type === 2 ? (msg.url || msg.content || '') : (msg.content || '')
+  if (Array.isArray(msg.image_urls) && msg.image_urls.length) return { content, imageURLs: msg.image_urls }
+  const isImage = /\.(jpe?g|png|gif|webp|bmp)(?:[?#]|$)/i.test(content) || content.includes('message_image')
+  const imageURLs = isImage ? [content] : []
+  return { content, imageURLs }
 }
 
-// 预览图片
-const previewImage = (url) => {
-  previewImageUrl.value = url
+const previewImages = (urls, index) => {
+  previewImageURLs.value = urls
+  previewImageIndex.value = index
   showImageViewer.value = true
 }
 
-// 处理粘贴事件 - 支持粘贴图片
-const handlePaste = (event) => {
-  const clipboardData = event.clipboardData || window.clipboardData
-  if (!clipboardData) return
-
-  const items = clipboardData.items
-  if (!items) return
-
-  // 查找剪贴板中的图片
-  let imageFile = null
-  for (let i = 0; i < items.length; i++) {
-    if (items[i].type.indexOf('image') !== -1) {
-      imageFile = items[i].getAsFile()
-      break
-    }
-  }
-
-  // 如果有图片，阻止默认粘贴行为，添加到待发送列表
-  if (imageFile) {
-    event.preventDefault()
-
-    // 验证文件类型
-    const validTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-    if (!validTypes.includes(imageFile.type)) {
-      ElMessage.error('只支持 JPG、PNG、GIF、WebP 格式的图片')
-      return
-    }
-
-    // 验证文件大小 (5MB)
-    if (imageFile.size > 5 * 1024 * 1024) {
-      ElMessage.error('图片大小不能超过 5MB')
-      return
-    }
-
-    // 创建预览 URL 并添加到待发送列表
-    const previewUrl = URL.createObjectURL(imageFile)
-    pendingImages.value.push({
-      file: imageFile,
-      preview: previewUrl
-    })
+// addPendingImages 统一校验选图和粘贴的图片。
+const addPendingImages = files => {
+  if (sendingImages.value || !files.length) return
+  const types = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+  const valid = files.filter(file => types.includes(file.type) && file.size > 0 && file.size <= 5 * 1024 * 1024)
+  if (valid.length !== files.length) ElMessage.warning('请选择不超过 5 MB 的 JPG、PNG、GIF 或 WebP 图片')
+  const room = 9 - pendingImages.value.length
+  if (valid.length > room) ElMessage.warning('每条消息最多发送 9 张图片')
+  for (const file of valid.slice(0, room)) {
+    pendingImages.value.push({ file, preview: URL.createObjectURL(file), url: '' })
   }
 }
 
-// 移除待发送图片
-const removePendingImage = (index) => {
-  const img = pendingImages.value[index]
-  if (img?.preview) {
-    URL.revokeObjectURL(img.preview) // 释放预览 URL
-  }
-  pendingImages.value.splice(index, 1)
+const handlePaste = event => {
+  const files = Array.from(event.clipboardData?.items || [])
+    .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+    .map(item => item.getAsFile())
+    .filter(Boolean)
+  if (!files.length) return
+  if (!event.clipboardData.getData('text/plain')) event.preventDefault()
+  addPendingImages(files)
 }
 
-// 上传并发送图片的通用方法
-const uploadAndSendImage = async (file) => {
-  // 验证文件类型
-  const validTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-  if (!validTypes.includes(file.type)) {
-    ElMessage.error('只支持 JPG、PNG、GIF、WebP 格式的图片')
-    return
-  }
+const removePendingImage = index => {
+  const [image] = pendingImages.value.splice(index, 1)
+  if (image) URL.revokeObjectURL(image.preview)
+}
 
-  // 验证文件大小 (5MB)
-  if (file.size > 5 * 1024 * 1024) {
-    ElMessage.error('图片大小不能超过 5MB')
-    return
-  }
-
-  if (activeIndex.value === -1) return
-
-  const session = currentChat.value
-  if (!session) return
-
+// uploadAndSendImages 保留已上传的地址供失败重试，整组上传完成后只发送一条消息。
+const uploadAndSendImages = async (images, session, owner) => {
+  const isCurrent = () => !chatDisposed && currentUserId.value === owner && currentChat.value?.sessionId === session.sessionId
   try {
-    // 上传文件到服务器
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('fileType', 'message_image')
-
-    const data = await useApi$('/user/file/upload', {
-      method: 'POST',
-      body: formData
-    })
-
-    if (data?.code === 200) {
-      if (currentChat.value?.sessionId !== session.sessionId) return
-      const imageUrl = typeof data.data === 'object' ? data.data.url : data.data
-
-      // 发送图片消息
-      const success = ws.sendFileMessage(
-        session.sessionId,
-        imageUrl,
-        file.name || 'clipboard.png',
-        file.size.toString(),
-        file.type,
-        session.id
-      )
-
-      if (success) {
-        // 添加临时消息到列表
-        const tempId = 'temp_' + success
-        messageList.value.push({
-          clientMessageId: success,
-          messageId: tempId,
-          renderKey: tempId,
-          animateEntrance: true,
-          content: imageUrl,
-          senderName: '我',
-          avatar: currentUserAvatar.value,
-          sendTime: new Date().toISOString(),
-          isSelf: true,
-          isImage: true
-        })
-
-        session.lastMsg = '[图片]'
-        session.time = '刚刚'
-        session.lastActivity = Date.now()
-        reorderSessions()
-
-        scrollToBottom(true)
-      } else ElMessage.error('图片消息未能发送，请确认连接和待处理消息数量后重试')
-    } else {
-      ElMessage.error(data?.message || '图片上传失败')
+    for (const image of images) {
+      if (!isCurrent()) return false
+      if (image.url) continue
+      const body = new FormData()
+      body.append('file', image.file)
+      body.append('fileType', 'message_image')
+      const data = await useApi$('/user/file/upload', { body, retry: 0 })
+      const url = typeof data?.data === 'object' ? data.data?.url : data?.data
+      if (data?.code !== 200 || typeof url !== 'string' || !url) throw new Error(data?.message || '图片上传失败')
+      image.url = url
     }
+    if (!isCurrent()) return false
+    const imageURLs = images.map(image => image.url)
+    const id = ws.sendImageMessage(session.sessionId, imageURLs, session.id)
+    if (!id) throw new Error('图片消息未能发送，请确认连接和待处理消息数量后重试')
+    const tempId = 'temp_' + id
+    messageList.value.push({
+      clientMessageId: id,
+      messageId: tempId,
+      renderKey: tempId,
+      animateEntrance: true,
+      content: '',
+      imageURLs,
+      senderName: '我',
+      avatar: currentUserAvatar.value,
+      sendTime: new Date().toISOString(),
+      isSelf: true
+    })
+    session.lastMsg = '[图片]'
+    session.time = '刚刚'
+    session.lastActivity = Date.now()
+    reorderSessions()
+    scrollToBottom(true)
+    return true
   } catch (error) {
-    console.error('图片上传失败:', error)
-    ElMessage.error('图片上传失败')
+    if (isCurrent()) ElMessage.error(error?.data?.message || error.message || '图片上传失败')
+    return false
   }
 }
 
-// 处理图片上传
-const handleImageUpload = (event) => {
-  const file = event.target.files?.[0]
-  if (!file) return
-
-  // 验证文件类型
-  const validTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-  if (!validTypes.includes(file.type)) {
-    ElMessage.error('只支持 JPG、PNG、GIF、WebP 格式的图片')
-    return
-  }
-
-  // 验证文件大小 (5MB)
-  if (file.size > 5 * 1024 * 1024) {
-    ElMessage.error('图片大小不能超过 5MB')
-    return
-  }
-
-  // 创建预览 URL 并添加到待发送列表
-  const previewUrl = URL.createObjectURL(file)
-  pendingImages.value.push({
-    file: file,
-    preview: previewUrl
-  })
-
-  // 清空文件输入框，允许重复选择同一文件
+const handleImageUpload = event => {
+  addPendingImages(Array.from(event.target.files || []))
   event.target.value = ''
 }
 
@@ -1324,21 +1251,18 @@ const handleWebSocketMessage = (data) => {
   sessionListVersion++
 
   if (isCurrentSession) {
-    // 文件消息使用 url 作为内容，文本消息使用 content
-    const isRecalled = recalledMessages.has(recallKey(data.uuid))
-    const messageContent = isRecalled ? '' : data.type === 2 ? data.url : data.content
+    const isRecalled = data.type === 9 || recalledMessages.has(recallKey(data.uuid))
     const realMessage = {
       messageId: data.uuid,
       clientMessageId: data.client_msg_id,
       isRecalled,
       readId: data.id || '0',
       animateEntrance: true,
-      content: messageContent,
+      ...privateMessageMedia(data, isRecalled),
       senderName: data.send_name,
       avatar: data.send_avatar,
       sendTime: data.created_at || new Date().toISOString(),
-      isSelf: isSelf,
-      isImage: !isRecalled && data.type === 2 && isImageUrl(data.url)
+      isSelf
     }
 
     if (isSelf) {
@@ -1356,7 +1280,7 @@ const handleWebSocketMessage = (data) => {
 
     scrollToBottom(true)
     nextTick(markCurrentChatRead)
-    currentSession.lastMsg = isRecalled ? '撤回了一条消息' : data.type === 2 ? '[图片]' : data.content
+    currentSession.lastMsg = isRecalled ? '撤回了一条消息' : data.type === 2 ? (realMessage.imageURLs.length ? '[图片]' : '[文件]') : data.content
     currentSession.time = '刚刚'
     currentSession.lastActivity = Date.now()
     reorderSessions()
@@ -1365,7 +1289,7 @@ const handleWebSocketMessage = (data) => {
     const sessionIndex = chatList.value.findIndex(item => item.id === peerId)
 
     // 文件消息显示[图片]，文本消息显示内容
-    const lastMsg = recalledMessages.has(recallKey(data.uuid)) ? '撤回了一条消息' : data.type === 2 ? '[图片]' : data.content
+    const lastMsg = recalledMessages.has(recallKey(data.uuid)) ? '撤回了一条消息' : data.type === 2 ? (privateMessageMedia(data).imageURLs.length ? '[图片]' : '[文件]') : data.content
 
     if (sessionIndex !== -1) {
       chatList.value[sessionIndex].lastMsg = lastMsg
@@ -1452,12 +1376,14 @@ const recoverChat = async () => {
         const requestId = confirmed[saved.uuid]
         const temporary = requestId ? messageList.value.find(message => message.messageId?.startsWith('temp_') && message.clientMessageId === requestId) : null
         if (temporary && !messageList.value.some(message => message.messageId === saved.uuid) && !deletedMessages.has(recallKey(saved.uuid))) {
-          Object.assign(temporary, { messageId: saved.uuid, readId: saved.id, isRecalled: saved.type === 9 || recalledMessages.has(recallKey(saved.uuid)), content: saved.type === 9 ? '' : saved.type === 2 ? saved.url : saved.content, sendTime: saved.created_at, isImage: saved.type === 2 && isImageUrl(saved.url) })
+          const isRecalled = saved.type === 9 || recalledMessages.has(recallKey(saved.uuid))
+          Object.assign(temporary, { messageId: saved.uuid, readId: saved.id, isRecalled, ...privateMessageMedia(saved, isRecalled), sendTime: saved.created_at })
         } else if (temporary) {
           messageList.value = messageList.value.filter(message => message !== temporary)
         }
         if (!messageList.value.some(message => message.messageId === saved.uuid) && !deletedMessages.has(recallKey(saved.uuid))) {
-          messageList.value.push({ messageId: saved.uuid, readId: saved.id, isRecalled: saved.type === 9 || recalledMessages.has(recallKey(saved.uuid)), content: saved.type === 9 ? '' : saved.type === 2 ? saved.url : saved.content, senderName: saved.send_name, avatar: saved.send_avatar, sendTime: saved.created_at, isSelf: saved.send_id === owner, isImage: saved.type === 2 && isImageUrl(saved.url), animateEntrance: false })
+          const isRecalled = saved.type === 9 || recalledMessages.has(recallKey(saved.uuid))
+          messageList.value.push({ messageId: saved.uuid, readId: saved.id, isRecalled, ...privateMessageMedia(saved, isRecalled), senderName: saved.send_name, avatar: saved.send_avatar, sendTime: saved.created_at, isSelf: saved.send_id === owner, animateEntrance: false })
         }
         if (BigInt(saved.id) > BigInt(recoveryCursor)) recoveryCursor = saved.id
       }

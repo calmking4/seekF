@@ -204,41 +204,75 @@ func (c *DiscoverController) SearchPosts(ctx *gin.Context) {
 	resp.Success(ctx, "搜索成功", userresp.ListPostsRespond{List: discoverSearchItems(posts), Total: total})
 }
 
-// SearchPostsByImage 接收单张上传图片并返回最相似的可见帖子。
+// SearchPostsByImage 逐张搜索上传图片并返回去重后的可见帖子。
 func (c *DiscoverController) SearchPostsByImage(ctx *gin.Context) {
 	ctx.Header("Cache-Control", "no-store")
-	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, constants.DiscoverImageQueryMaxBytes+(64<<10))
-	file, err := ctx.FormFile("image")
+	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, constants.DiscoverImageQueryLimit*constants.DiscoverImageQueryMaxBytes+(64<<10))
+	form, err := ctx.MultipartForm()
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
-			resp.Error(ctx, imgsearch.ErrInvalidEmbeddingImage.Error(), http.StatusRequestEntityTooLarge)
+			resp.Error(ctx, "搜索图片总大小超出限制", http.StatusRequestEntityTooLarge)
 		} else {
 			resp.Error(ctx, "请选择要搜索的图片", http.StatusBadRequest)
 		}
 		return
 	}
-	if file.Size > constants.DiscoverImageQueryMaxBytes {
-		resp.Error(ctx, imgsearch.ErrInvalidEmbeddingImage.Error(), http.StatusRequestEntityTooLarge)
+	files := form.File["image"]
+	if len(files) == 0 || len(files) > constants.DiscoverImageQueryLimit {
+		resp.Error(ctx, "请选择1至3张图片", http.StatusBadRequest)
 		return
 	}
-	image, err := file.Open()
-	if err != nil {
-		resp.Error(ctx, "读取搜索图片失败", http.StatusBadRequest)
-		return
-	}
-	defer image.Close()
-	posts, err := c.discoverProfileService.SearchImage(ctx.Request.Context(), ctx.GetString("Uuid"), image)
-	if err != nil {
-		if errors.Is(err, imgsearch.ErrInvalidEmbeddingImage) {
-			resp.Error(ctx, err.Error(), http.StatusBadRequest)
+	for _, file := range files {
+		if file.Size > constants.DiscoverImageQueryMaxBytes {
+			resp.Error(ctx, imgsearch.ErrInvalidEmbeddingImage.Error(), http.StatusRequestEntityTooLarge)
 			return
 		}
-		zlog.Error(ctx.Request.Context(), "按图搜索帖子失败: "+err.Error())
-		resp.Error(ctx, "图片搜索暂不可用，请稍后重试", http.StatusServiceUnavailable)
+	}
+	requestCtx := ctx.Request.Context()
+	userId := ctx.GetString("Uuid")
+	seen := make(map[string]struct{})
+	var posts []userservice.PostInfo
+	var failed []int
+	serviceFailed := false
+	for i, file := range files {
+		if requestCtx.Err() != nil {
+			return
+		}
+		image, err := file.Open()
+		if err != nil {
+			failed = append(failed, i+1)
+			continue
+		}
+		matches, err := c.discoverProfileService.SearchImage(requestCtx, userId, image)
+		image.Close()
+		if err != nil {
+			failed = append(failed, i+1)
+			if !errors.Is(err, imgsearch.ErrInvalidEmbeddingImage) {
+				serviceFailed = true
+				zlog.Error(requestCtx, "按图搜索帖子失败: "+err.Error())
+			}
+			continue
+		}
+		for _, post := range matches {
+			if _, exists := seen[post.Uuid]; !exists {
+				posts = append(posts, post)
+				seen[post.Uuid] = struct{}{}
+			}
+		}
+	}
+	if len(failed) == len(files) {
+		if serviceFailed {
+			resp.Error(ctx, "图片搜索暂不可用，请稍后重试", http.StatusServiceUnavailable)
+		} else {
+			resp.Error(ctx, imgsearch.ErrInvalidEmbeddingImage.Error(), http.StatusBadRequest)
+		}
 		return
 	}
-	resp.Success(ctx, "搜索成功", userresp.ListPostsRespond{List: discoverSearchItems(posts), Total: int64(len(posts))})
+	resp.Success(ctx, "搜索成功", userresp.SearchPostsByImageRespond{
+		ListPostsRespond: userresp.ListPostsRespond{List: discoverSearchItems(posts), Total: int64(len(posts))},
+		FailedImages:     failed,
+	})
 }
 
 // discoverSearchItems 将文字和图片搜索结果转换为统一的卡片响应。

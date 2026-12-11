@@ -1,153 +1,254 @@
 <template>
-  <el-dialog v-model="imageSearchOpen" title="以图搜帖" append-to-body width="min(96vw, 56rem)" @close="clearImageSearch">
-    <div class="space-y-4" :aria-busy="imageSearching">
-      <div class="flex flex-wrap items-center gap-3">
-        <input ref="imageInput" type="file" accept="image/jpeg,image/png" class="sr-only" tabindex="-1" @change="selectSearchImage" />
-        <el-button :disabled="imageSearching" @click="imageInput?.click()">{{ searchImage ? '重新选图' : '选择图片' }}</el-button>
-        <el-button v-if="crop" :disabled="imageSearching" @click="crop = null">取消裁剪</el-button>
-        <el-button type="primary" :loading="imageSearching" :disabled="!searchImage || !imageReady" @click="searchByImage">搜索帖子</el-button>
-      </div>
-      <div v-if="imagePreview" class="text-center">
-        <p class="mb-2 text-sm text-gray-500">可拖动框选要搜索的区域</p>
-        <div class="relative inline-block max-w-full overflow-hidden rounded-lg align-top">
-          <img ref="previewNode" :src="imagePreview" alt="待搜索的图片" draggable="false" class="block max-h-64 max-w-full touch-none select-none" :class="imageSearching ? '' : 'cursor-crosshair'" @load="imageReady = true" @error="imageError = '无法预览这张图片'" @pointerdown="startCrop" @pointermove="updateCrop" @pointerup="finishCrop" @pointercancel="finishCrop" />
-          <div v-if="crop" class="pointer-events-none absolute border-2 border-blue-400" :style="cropStyle" />
+  <el-dialog
+    v-model="imageSearchOpen"
+    title="以图搜帖"
+    append-to-body
+    align-center
+    width="min(calc(100vw - 2rem), 30rem)"
+    class="!rounded-2xl !p-0 !shadow-xl [&_.el-dialog\_\_headerbtn]:!right-2 [&_.el-dialog\_\_headerbtn]:!top-2 [&_.el-dialog\_\_headerbtn]:!size-10 [&_.el-dialog\_\_headerbtn]:grid [&_.el-dialog\_\_headerbtn]:place-items-center [&_.el-dialog\_\_headerbtn]:rounded-full [&_.el-dialog\_\_headerbtn]:hover:bg-slate-100"
+    header-class="!m-0 !px-4 !py-4 !pr-14 border-b border-slate-100 sm:!pl-6"
+    body-class="p-4 sm:p-6"
+    @close="clearImages"
+  >
+    <template #header="{ titleId }">
+      <h2 :id="titleId" class="text-base font-semibold leading-6 text-slate-900">以图搜帖</h2>
+    </template>
+
+    <div class="max-h-[min(70dvh,calc(100dvh-9rem))] space-y-4 overflow-y-auto p-1" :aria-busy="preparing">
+      <input ref="imageInput" type="file" multiple accept="image/jpeg,image/png" class="sr-only" tabindex="-1" @change="selectImages" />
+      <button
+        v-if="!images.length"
+        type="button"
+        class="group flex w-full cursor-pointer flex-col items-center gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center hover:border-blue-400 hover:bg-blue-50/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+        @click="imageInput?.click()"
+      >
+        <span class="flex size-11 items-center justify-center rounded-xl bg-blue-100 text-blue-600" aria-hidden="true">
+          <Icon name="mdi:image-plus-outline" class="text-2xl" />
+        </span>
+        <span class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium leading-5 text-white group-hover:bg-blue-700">选择图片</span>
+        <span class="space-y-1 text-xs leading-5 text-slate-500">
+          <span class="block text-sm text-slate-600">也可以直接粘贴图片</span>
+          <span class="block">最多 3 张 JPEG 或 PNG，单张不超过 10 MB</span>
+        </span>
+      </button>
+
+      <template v-else>
+        <div class="flex flex-wrap items-center gap-3">
+          <div v-for="(image, index) in images" :key="image.preview" class="relative">
+            <button
+              type="button"
+              class="block size-14 overflow-hidden rounded-xl bg-slate-100 ring-1 ring-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 sm:size-16"
+              :class="{ 'ring-2 !ring-blue-500 ring-offset-2': image === activeImage }"
+              :aria-label="'预览第 ' + (index + 1) + ' 张图片'"
+              :aria-pressed="image === activeImage"
+              :disabled="preparing || editingCrop"
+              @click="selectPreview(image)"
+            >
+              <img :src="image.crop?.preview ?? image.preview" alt="" class="size-full object-cover" />
+            </button>
+            <button
+              type="button"
+              class="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-slate-700 text-white ring-2 ring-white hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
+              :aria-label="'移除第 ' + (index + 1) + ' 张图片'"
+              :disabled="preparing || editingCrop"
+              @click="removeImage(image)"
+            ><Icon name="mdi:close" class="text-xs" /></button>
+          </div>
+          <button
+            v-if="images.length < maxImages"
+            type="button"
+            aria-label="添加图片"
+            title="添加图片"
+            :disabled="preparing || editingCrop"
+            class="flex size-14 items-center justify-center rounded-xl border border-dashed border-slate-300 text-slate-400 hover:border-blue-400 hover:text-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 sm:size-16"
+            @click="imageInput?.click()"
+          ><Icon name="mdi:plus" class="text-xl" /></button>
         </div>
-      </div>
-      <p v-if="imageError" class="text-sm text-red-600" role="alert">{{ imageError }}</p>
-      <template v-if="imageResults">
-        <p class="text-sm text-gray-500" role="status">{{ imageResults.length ? '找到 ' + imageResults.length + ' 篇相关帖子' : '未找到相关帖子' }}</p>
-        <div v-if="imageResults.length" class="max-h-[45vh] overflow-y-auto">
-          <DiscoverPostGrid :posts="imageResults" source="search" @open="openImageResult" @like-updated="updateImageResultLike" />
+
+        <div v-if="activeImage" class="overflow-hidden rounded-2xl bg-slate-50">
+          <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-slate-500">
+            <span>{{ editingCrop ? '拖动裁剪框或边角调整范围' : activeImage.crop ? '已应用裁剪' : '搜索范围：原图' }}</span>
+            <div v-if="!editingCrop" class="flex items-center gap-3">
+              <button v-if="activeImage.crop" type="button" class="text-blue-600 hover:text-blue-800" :disabled="preparing" @click="restoreOriginal">恢复原图</button>
+              <el-button size="small" :disabled="preparing" @click="startCrop">
+                <Icon name="mdi:crop" class="mr-1 text-sm" />{{ activeImage.crop ? '重新裁剪' : '裁剪' }}
+              </el-button>
+            </div>
+          </div>
+          <div v-if="editingCrop" class="px-3 pb-3">
+            <Cropper
+              ref="cropper"
+              :src="activeImage.preview"
+              :canvas="cropCanvas"
+              :default-size="activeImage.crop?.coordinates"
+              :default-position="activeImage.crop?.coordinates"
+              :move-image="false"
+              :resize-image="false"
+              class="h-64 overflow-hidden rounded-xl"
+              @ready="cropReady = true"
+              @error="onCropError"
+            />
+          </div>
+          <div v-else class="px-3 pb-3 text-center">
+            <div class="relative inline-block max-w-full overflow-hidden rounded-xl align-top">
+              <img
+                :src="activeImage.crop?.preview ?? activeImage.preview"
+                alt="当前搜索图片"
+                draggable="false"
+                class="block max-h-64 max-w-full select-none"
+                @error="imageError = '无法预览这张图片，请重新选择'"
+              />
+            </div>
+          </div>
         </div>
       </template>
+
+      <p v-if="imageError" class="text-sm text-red-600" role="alert">{{ imageError }}</p>
+      <div v-if="editingCrop" class="flex flex-wrap items-center justify-end gap-2">
+        <el-button :disabled="preparing" @click="stopEditingCrop">取消</el-button>
+        <el-button type="primary" :disabled="!cropReady" :loading="preparing" @click="applyCrop">应用裁剪</el-button>
+      </div>
+      <div v-else-if="images.length" class="flex items-center justify-between gap-3">
+        <span class="text-xs text-slate-500">已选 {{ images.length }} / {{ maxImages }} 张</span>
+        <el-button type="primary" round :loading="preparing" @click="searchByImage">
+          <Icon name="mdi:magnify" class="mr-1 text-base" /> 搜索帖子
+        </el-button>
+      </div>
     </div>
   </el-dialog>
 </template>
 
 <script setup>
-import { computed, onUnmounted, ref } from 'vue'
-import { normalizeDiscoverPost } from '~/utils/discover'
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { Cropper } from 'vue-advanced-cropper'
+import 'vue-advanced-cropper/dist/style.css'
 
 const imageSearchOpen = defineModel({ type: Boolean, required: true })
+const searchFiles = useState('discover-image-search-files', () => shallowRef([]))
+const maxImages = 3
+const maxImageBytes = 10 * 1024 * 1024
+const cropCanvas = { maxWidth: 1600, maxHeight: 1600, fillColor: '#fff' }
 const imageInput = ref(null)
-const previewNode = ref(null)
-const searchImage = ref(null)
-const imagePreview = ref('')
-const imageReady = ref(false)
-const imageSearching = ref(false)
-const imageResults = ref(null)
+const cropper = ref(null)
+const images = ref([])
+const activeIndex = ref(0)
+const activeImage = computed(() => images.value[activeIndex.value])
+const preparing = ref(false)
+const editingCrop = ref(false)
+const cropReady = ref(false)
 const imageError = ref('')
-const crop = ref(null)
-let cropStart = null
-let imageRequest
-const cropStyle = computed(() => ({
-  left: `${crop.value.left * 100}%`, top: `${crop.value.top * 100}%`,
-  width: `${crop.value.width * 100}%`, height: `${crop.value.height * 100}%`,
-}))
 
-const clearImageSearch = () => {
-  imageRequest?.abort()
-  imageRequest = null
-  if (imagePreview.value) URL.revokeObjectURL(imagePreview.value)
-  searchImage.value = null
-  imagePreview.value = ''
-  imageReady.value = false
-  imageSearching.value = false
-  imageResults.value = null
+const clearImages = () => {
+  for (const image of images.value) {
+    URL.revokeObjectURL(image.preview)
+    if (image.crop) URL.revokeObjectURL(image.crop.preview)
+  }
+  images.value = []
+  activeIndex.value = 0
   imageError.value = ''
-  crop.value = null
-  cropStart = null
+  preparing.value = false
+  stopEditingCrop()
 }
-const selectSearchImage = event => {
-  const file = event.target.files?.[0]
+const addImages = files => {
+  if (preparing.value || editingCrop.value || !files.length) return
+  const valid = files.filter(file => ['image/jpeg', 'image/png'].includes(file.type) && file.size > 0 && file.size <= maxImageBytes)
+  const remaining = maxImages - images.value.length
+  imageError.value = valid.length < files.length ? '请选择不超过 10 MB 的 JPEG 或 PNG 图片' : ''
+  if (valid.length > remaining) imageError.value = '每次最多搜索 3 张图片'
+  for (const file of valid.slice(0, remaining)) {
+    images.value.push({ file, preview: URL.createObjectURL(file), crop: null })
+  }
+}
+const selectImages = event => {
+  addImages(Array.from(event.target.files || []))
   event.target.value = ''
-  if (!file) return
-  clearImageSearch()
-  if (!['image/jpeg', 'image/png'].includes(file.type) || file.size > 10 * 1024 * 1024) {
-    imageError.value = '请选择不超过 10 MB 的 JPEG 或 PNG 图片'
-    return
-  }
-  searchImage.value = file
-  imagePreview.value = URL.createObjectURL(file)
 }
-const imagePoint = event => {
-  const rect = event.currentTarget.getBoundingClientRect()
-  return {
-    x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-    y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
-  }
+const pasteImages = event => {
+  if (!imageSearchOpen.value || preparing.value || editingCrop.value) return
+  const files = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith('image/'))
+  if (!files.length) return
+  event.preventDefault()
+  addImages(files)
 }
-const startCrop = event => {
-  if (imageSearching.value || !imageReady.value || !event.isPrimary || event.button !== 0) return
-  event.currentTarget.setPointerCapture(event.pointerId)
-  cropStart = imagePoint(event)
-  crop.value = null
-}
-const updateCrop = event => {
-  if (!cropStart || !event.isPrimary) return
-  const point = imagePoint(event)
-  crop.value = {
-    left: Math.min(point.x, cropStart.x), top: Math.min(point.y, cropStart.y),
-    width: Math.abs(point.x - cropStart.x), height: Math.abs(point.y - cropStart.y),
-  }
-}
-const finishCrop = event => {
-  if (!cropStart || !event.isPrimary) return
-  if (event.type === 'pointerup') updateCrop(event)
-  cropStart = null
-  if (event.type === 'pointercancel' || crop.value?.width < 0.02 || crop.value?.height < 0.02) crop.value = null
-}
-const croppedSearchImage = async () => {
-  if (!crop.value) return searchImage.value
-  const { left, top, width, height } = crop.value
-  const image = previewNode.value
-  const w = Math.max(1, Math.floor(width * image.naturalWidth))
-  const h = Math.max(1, Math.floor(height * image.naturalHeight))
-  const scale = Math.min(1, 1600 / Math.max(w, h))
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(w * scale))
-  canvas.height = Math.max(1, Math.round(h * scale))
-  const context = canvas.getContext('2d')
-  context.fillStyle = '#fff'
-  context.fillRect(0, 0, canvas.width, canvas.height)
-  context.drawImage(image, Math.floor(left * image.naturalWidth), Math.floor(top * image.naturalHeight), w, h, 0, 0, canvas.width, canvas.height)
-  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
-  if (!blob) throw new Error('裁剪图片失败，请重新选图')
-  return new File([blob], 'search.jpg', { type: 'image/jpeg' })
-}
-const searchByImage = async () => {
-  if (!searchImage.value || !imageReady.value || imageSearching.value) return
-  const request = new AbortController()
-  imageRequest = request
-  imageSearching.value = true
+const selectPreview = image => {
+  activeIndex.value = images.value.indexOf(image)
   imageError.value = ''
-  imageResults.value = null
+}
+const removeImage = image => {
+  const index = images.value.indexOf(image)
+  images.value.splice(index, 1)
+  URL.revokeObjectURL(image.preview)
+  if (image.crop) URL.revokeObjectURL(image.crop.preview)
+  if (index < activeIndex.value || activeIndex.value >= images.value.length) {
+    activeIndex.value = Math.max(0, activeIndex.value - 1)
+  }
+  imageError.value = ''
+}
+
+const startCrop = () => {
+  imageError.value = ''
+  cropReady.value = false
+  editingCrop.value = true
+}
+const stopEditingCrop = () => {
+  editingCrop.value = false
+  cropReady.value = false
+  imageError.value = ''
+}
+const onCropError = () => {
+  cropReady.value = false
+  imageError.value = '无法加载图片，请取消裁剪后重新选择'
+}
+const restoreOriginal = () => {
+  const image = activeImage.value
+  URL.revokeObjectURL(image.crop.preview)
+  image.crop = null
+  imageError.value = ''
+}
+const applyCrop = async () => {
+  const image = activeImage.value
+  if (!image || !editingCrop.value || !cropReady.value || preparing.value) return
+  preparing.value = true
+  imageError.value = ''
   try {
-    const file = await croppedSearchImage()
-    if (request.signal.aborted) return
-    const body = new FormData()
-    body.append('image', file)
-    const response = await useApi$('/user/discover/search/image', { body, retry: 0, signal: request.signal })
-    if (request.signal.aborted) return
-    if (response.code !== 200 || !Array.isArray(response.data?.list)) throw new Error(response.message || '图片搜索失败，请稍后重试')
-    imageResults.value = response.data.list.map(normalizeDiscoverPost)
-  } catch (error) {
-    if (!request.signal.aborted) imageError.value = error.data?.message || error.message || '图片搜索失败，请稍后重试'
-  } finally {
-    if (imageRequest === request) {
-      imageRequest = null
-      imageSearching.value = false
+    const { canvas, coordinates } = cropper.value.getResult()
+    const blob = canvas && await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9))
+    if (activeImage.value !== image || !imageSearchOpen.value) return
+    if (!blob?.size || blob.size > maxImageBytes) {
+      imageError.value = '无法应用裁剪，请调整选区后重试'
+      return
     }
+    const file = new File([blob], 'search.jpg', { type: 'image/jpeg' })
+    const preview = URL.createObjectURL(file)
+    if (image.crop) URL.revokeObjectURL(image.crop.preview)
+    image.crop = { file, preview, coordinates }
+    stopEditingCrop()
+  } catch {
+    if (activeImage.value === image) imageError.value = '无法应用裁剪，请调整选区后重试'
+  } finally {
+    if (activeImage.value === image) preparing.value = false
   }
 }
-const openImageResult = post => {
-  imageSearchOpen.value = false
-  return navigateTo('/discover/post/' + encodeURIComponent(post.id))
+
+const searchByImage = async () => {
+  if (!images.value.length || preparing.value || editingCrop.value) return
+  const selection = images.value
+  preparing.value = true
+  imageError.value = ''
+  try {
+    searchFiles.value = selection.map(image => image.crop?.file ?? image.file)
+    imageSearchOpen.value = false
+    await navigateTo({ path: '/discover/search', query: { image: '1' } })
+  } catch {
+    if (images.value === selection) imageError.value = '准备搜索图片失败，请重新选择'
+  } finally {
+    if (images.value === selection) preparing.value = false
+  }
 }
-const updateImageResultLike = ({ postId, likeCount, isLiked }) => {
-  const post = imageResults.value?.find(item => item.id === postId)
-  if (post) Object.assign(post, { likeCount, isLiked })
-}
-onUnmounted(clearImageSearch)
+
+onMounted(() => document.addEventListener('paste', pasteImages))
+onUnmounted(() => {
+  document.removeEventListener('paste', pasteImages)
+  clearImages()
+})
 </script>
