@@ -2,7 +2,23 @@
   <article :data-id="post.id" class="waterfall-item fade-in bg-white rounded-xl overflow-hidden shadow-sm hover:shadow-md transition-shadow" @click.stop="openPost">
     <button type="button" class="w-full relative block overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" :style="{ aspectRatio: discoverAspectRatio(post) }" :aria-label="'查看动态：' + post.title" @click.stop="openPost">
       <div v-if="post.is_blocked_by" class="flex h-full flex-col items-center justify-center gap-2 bg-gray-100 text-gray-400"><Icon name="mdi:account-lock-outline" class="text-3xl" /><span class="text-xs">内容暂不可见</span></div>
-      <img v-else-if="imageSrc && !mediaFailed" :src="imageSrc" :alt="post.title" class="h-full w-full object-cover" loading="lazy" decoding="async" @error="mediaFailed = true" />
+      <template v-else-if="imageSrc && !mediaFailed">
+        <div v-if="!coverReady" class="absolute inset-0 bg-slate-100" aria-hidden="true">
+          <canvas v-if="post.cover_blur_hash" ref="blurCanvas" width="32" height="32" class="size-full" />
+        </div>
+        <img
+          :key="imageSrc"
+          ref="coverImage"
+          :src="imageSrc"
+          :alt="post.title"
+          class="absolute inset-0 h-full w-full object-cover"
+          :class="{ 'opacity-0': !coverReady }"
+          loading="lazy"
+          decoding="async"
+          @load="revealCover($event.currentTarget)"
+          @error="mediaFailed = true"
+        />
+      </template>
       <video v-else-if="post.type === 'video' && post.src && !mediaFailed" :src="post.src" class="h-full w-full object-cover" preload="metadata" muted playsinline @error="mediaFailed = true" />
       <div v-else class="flex h-full items-center justify-center text-gray-400"><Icon name="mdi:image-outline" class="text-3xl" /><span class="sr-only">媒体暂时无法显示</span></div>
       <span v-if="post.type === 'video'" aria-hidden="true" class="pointer-events-none absolute right-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/40 text-white" :class="post.support_only === 1 ? 'bottom-2' : 'top-2'"><Icon name="mdi:play" class="text-base" /></span>
@@ -38,6 +54,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { decode } from 'blurhash'
 import { ElMessage } from 'element-plus'
 import { discoverAspectRatio, discoverSupportLabel } from '~/utils/discover'
 const props = defineProps({ post: { type: Object, required: true }, feedbackEnabled: { type: Boolean, default: false }, source: { type: String, default: 'profile' } })
@@ -59,9 +76,44 @@ const getAvatarColor = id => {
   return avatarColors[hash % avatarColors.length]
 }
 const mediaFailed = ref(false)
+const coverReady = ref(false)
+const coverImage = ref(null)
+const blurCanvas = ref(null)
 // 助力图文隐藏正文图片地址，卡片仍可使用公开封面。
 const imageSrc = computed(() => props.post.type === 'video' ? props.post.coverUrl : props.post.src || props.post.coverUrl)
-watch(imageSrc, () => { mediaFailed.value = false })
+watch(imageSrc, () => {
+  mediaFailed.value = false
+  coverReady.value = false
+}, { flush: 'sync' })
+
+watch([blurCanvas, () => props.post.cover_blur_hash], ([canvas, hash]) => {
+  if (!canvas || !hash) return
+  const context = canvas.getContext('2d')
+  if (!context) return
+  const { width, height } = canvas
+  context.clearRect(0, 0, width, height)
+  try {
+    const preview = context.createImageData(width, height)
+    preview.data.set(decode(hash, width, height))
+    context.putImageData(preview, 0, 0)
+  } catch {
+    // 编码缺损时继续使用浅色占位。
+  }
+}, { flush: 'post' })
+
+const revealCover = async image => {
+  if (!image?.complete || !image.naturalWidth) return
+  try {
+    await image.decode()
+  } catch {
+    // load 已成功时，浏览器仍可按自身的解码策略绘制图片。
+  }
+  if (coverImage.value === image) coverReady.value = true
+}
+
+// 缓存或 SSR 已完成的图片可能在监听绑定前就触发了 load。
+watch(coverImage, revealCover, { flush: 'post' })
+
 const like = async () => {
   const result = await setLike(props.post.id, props.post.isLiked)
   if (result) emit('like-updated', { postId: props.post.id, likeCount: result.like_count, isLiked: result.is_liked })

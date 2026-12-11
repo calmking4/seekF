@@ -22,6 +22,7 @@ type PostItem struct {
 	Content          string   `json:"content"`
 	MediaType        int8     `json:"media_type"`
 	CoverUrl         string   `json:"cover_url"`
+	CoverBlurHash    string   `json:"cover_blur_hash,omitempty"`
 	Tags             []string `json:"tags"`
 	FirstUrl         string   `json:"first_url"`
 	Width            int      `json:"width"`

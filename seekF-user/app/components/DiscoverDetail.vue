@@ -3,7 +3,7 @@
     <Transition name="discover">
       <div v-if="show" :class="standalone ? 'discover-standalone' : 'discover-overlay'" @click.self="handleClose">
       <button v-if="!standalone && !isSupportLocked" type="button" aria-label="关闭详情" class="absolute right-4 top-4 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-gray-600 focus-visible:ring-2 focus-visible:ring-blue-500" @click="handleClose"><Icon name="mdi:close" /></button>
-      <div ref="dialogRef" class="note-card" :class="{ '!h-auto !w-[680px] !max-w-full !flex-col': isSupportLocked }" tabindex="-1" :role="standalone ? 'region' : 'dialog'" :aria-modal="standalone ? undefined : true" :aria-label="isSupportLocked ? '助力创作者' : detail?.title || item?.title || '动态详情'" @keydown="handleKeydown">
+      <div ref="dialogRef" class="note-card" :class="{ 'note-card--video': isVideoPost && !isSupportLocked, '!h-auto !w-[680px] !max-w-full !flex-col': isSupportLocked }" :style="isVideoPost ? { '--discover-video-width': videoWidth } : undefined" tabindex="-1" :role="standalone ? 'region' : 'dialog'" :aria-modal="standalone ? undefined : true" :aria-label="isSupportLocked ? '助力创作者' : detail?.title || item?.title || '动态详情'" @keydown="handleKeydown">
         <template v-if="isSupportLocked">
           <SupportPurchase v-if="detail?.user_id && !detailError" :key="`${auth.getUser()?.uuid || auth.getUser()?.Uuid}:${detail.user_id}`" :creator-id="detail.user_id" :nickname="detail.nickname" :avatar="detail.avatar" @paid="fetchDetail" @close="closeSupport" />
           <div v-else class="flex min-h-64 flex-col items-center justify-center gap-4 p-8 text-sm text-slate-500" role="status">
@@ -13,28 +13,37 @@
           </div>
         </template>
         <template v-else>
-        <!-- 左侧媒体区：宽度由首张图测量锁定；切换时后续图宽度铺满，留白 bg-gray-50 -->
+        <!-- 图文沿用首张图的宽度，视频在封面和播放阶段共用同一栏宽。 -->
         <div
           ref="mediaContainerRef"
           class="image-container bg-gray-50"
-          :class="{ 'image-container--locked': lockedWidthPx != null }"
-          :style="lockedWidthPx != null ? { width: `${lockedWidthPx}px` } : undefined"
+          :class="{ 'image-container--locked': !isVideoPost && lockedWidthPx != null }"
+          :style="!isVideoPost && lockedWidthPx != null ? { width: `${lockedWidthPx}px` } : undefined"
         >
           <!-- 视频播放 -->
-          <div v-if="detail?.media_type === 1 && detail?.urls?.length && detail?.can_play !== false" class="video-wrapper">
+          <div v-if="isVideoPost && !detailError" class="video-wrapper relative">
             <video
+              v-if="videoSource"
               ref="videoRef"
-              :key="detail.urls[0]"
-              :src="detail.urls[0]"
+              :key="videoSource"
+              :src="videoSource"
+              :poster="videoPoster || undefined"
               class="video-player"
-              @loadedmetadata="onVideoMetadataLoad"
+              @loadeddata="revealVideo"
+              @playing="revealVideo"
               @error="fetchDetail"
               controls
-              preload="metadata"
+              preload="auto"
               playsinline
             >
               您的浏览器不支持视频播放
             </video>
+            <img
+              v-if="videoPoster && !videoRevealed"
+              :src="videoPoster"
+              alt=""
+              class="pointer-events-none absolute inset-0 size-full bg-black object-contain"
+            />
           </div>
           <!-- 图片轮播 -->
           <div v-else-if="detail?.urls?.length && detail?.media_type !== 1 && !imageError" class="carousel">
@@ -283,7 +292,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { mergeDiscoverPage, discoverMediaWidth } from '~/utils/discover'
+import { mergeDiscoverPage, discoverMediaWidth, discoverPostCover } from '~/utils/discover'
 import { locateDiscoverComment } from '~/utils/commentLocator'
 const props = defineProps({ item: { type: Object, default: null }, standalone: Boolean })
 const emit = defineEmits(['close', 'like-updated', 'collect-updated', 'follow-updated'])
@@ -296,6 +305,19 @@ const show = ref(false)
 const videoRef = ref(null)
 const detail = ref(null)
 const isSupportLocked = computed(() => (detail.value?.support_only ?? props.item?.support_only) === 1 && detail.value?.can_play !== true)
+const isVideoPost = computed(() => detail.value
+  ? detail.value.media_type === 1
+  : props.item?.media_type === 1 || props.item?.type === 'video')
+// 沿用卡片提供的封面或媒体尺寸；缺少尺寸时使用 16:9，首帧到达后也不重算宽度。
+const videoWidth = computed(() => {
+  const width = Number(props.item?.width)
+  const height = Number(props.item?.height)
+  const ratio = width > 0 && height > 0 && Number.isFinite(width / height) ? width / height : 16 / 9
+  return `${80 * ratio}vh`
+})
+const videoPoster = computed(() => isVideoPost.value ? discoverPostCover(detail.value || props.item) : '')
+const videoSource = computed(() => isVideoPost.value && detail.value?.can_play !== false ? detail.value?.urls?.[0] : undefined)
+const videoRevealed = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
 const currentIndex = ref(0)
@@ -385,12 +407,11 @@ const onCarouselImageError = event => {
   if (activeSource && (image?.currentSrc || image?.src) === activeSource) imageError.value = true
 }
 
-const onVideoMetadataLoad = event => {
-  const video = event?.target
-  if (!video?.videoWidth || !video?.videoHeight) return
-  firstMediaSize.value = { width: video.videoWidth, height: video.videoHeight }
-  scheduleMediaWidth()
+const revealVideo = event => {
+  if (event.currentTarget === videoRef.value) videoRevealed.value = true
 }
+
+watch(videoSource, () => { videoRevealed.value = false }, { flush: 'sync' })
 
 watch(() => [detail.value?.urls?.[0], props.item?.src, props.item?.id], () => {
   currentIndex.value = 0
@@ -409,11 +430,18 @@ const autoplayVideo = async video => {
   try {
     await video.play()
   } catch (error) {
-    if (error?.name !== 'NotAllowedError' || disposed || !show.value || videoRef.value !== video) return
+    if (disposed || !show.value || videoRef.value !== video || error?.name === 'AbortError') return
+    if (error?.name !== 'NotAllowedError') {
+      videoRevealed.value = true
+      return
+    }
     video.muted = true
     try {
       await video.play()
-    } catch { /* 浏览器仍限制自动播放时保留原生播放按钮。 */ }
+    } catch {
+      // 浏览器仍限制自动播放时，交回原生封面和播放按钮。
+      if (!disposed && show.value && videoRef.value === video) videoRevealed.value = true
+    }
   }
   if (disposed || !show.value || videoRef.value !== video) video.pause()
 }
@@ -795,6 +823,10 @@ onUnmounted(() => {
   overflow: hidden;
   height: 80vh;
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.15);
+}
+
+.note-card--video {
+  width: min(100%, calc(480px + var(--discover-video-width)));
 }
 
 .image-container {

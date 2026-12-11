@@ -17,11 +17,13 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// DiscoverMediaInfo 媒体展示查询结果，附带资源和帖子封面的尺寸，不对应数据库表。
+// DiscoverMediaInfo 媒体展示查询结果，附带资源尺寸及媒体和封面的模糊预览编码。
 type DiscoverMediaInfo struct {
 	models.DiscoverMedia
-	Width  int // 媒体宽度，单位像素
-	Height int // 媒体高度，单位像素
+	Width         int // 媒体宽度，单位像素
+	Height        int // 媒体高度，单位像素
+	BlurHash      string
+	CoverBlurHash string
 }
 
 // DiscoverDAO 发现页帖子、媒体和互动数据访问接口。
@@ -721,9 +723,13 @@ func (d *DiscoverDAOImpl) FindPostByPublishKeyForUpdate(ctx context.Context, use
 	return &post, err
 }
 
-// mediaWithAssets 从资源表读取媒体原尺寸，帖子封面尺寸由帖子字段提供。
+// mediaWithAssets 从资源表读取媒体原尺寸以及媒体和封面的模糊预览编码。
 func (d *DiscoverDAOImpl) mediaWithAssets(ctx context.Context) *gorm.DB {
-	return d.db.WithContext(ctx).Model(&models.DiscoverMedia{}).Select("discover_media.*, COALESCE(a.width, 0) AS width, COALESCE(a.height, 0) AS height").Joins("LEFT JOIN file_asset a ON a.id = discover_media.asset_id")
+	return d.db.WithContext(ctx).Model(&models.DiscoverMedia{}).
+		Select("discover_media.*, COALESCE(a.width, 0) AS width, COALESCE(a.height, 0) AS height, COALESCE(a.blur_hash, '') AS blur_hash, COALESCE(cover.blur_hash, '') AS cover_blur_hash").
+		Joins("LEFT JOIN file_asset a ON a.id = discover_media.asset_id").
+		Joins("LEFT JOIN discover_post p ON p.id = discover_media.post_id").
+		Joins("LEFT JOIN file_asset cover ON cover.id = p.cover_asset_id AND cover.state = 1")
 }
 
 // ListOwnWorks 按作者、作品状态及搜索条件分页查询，软删除记录由GORM排除。

@@ -86,6 +86,7 @@ type PostInfo struct {
 	Content          string
 	MediaType        int8
 	CoverUrl         string
+	CoverBlurHash    string
 	Tags             []string
 	FirstUrl         string
 	LikeCount        int
@@ -808,6 +809,11 @@ func buildPostInfoListWithMedia(ctx context.Context, discoverDAO userdao.Discove
 			}
 		}
 		cardSize := discoverCardSize(post, firstMedia)
+		// 和前端封面来源保持一致，未解锁的图文只返回公开封面的预览编码。
+		coverBlurHash := firstMedia.CoverBlurHash
+		if post.MediaType == 0 && firstUrl != "" {
+			coverBlurHash = firstMedia.BlurHash
+		}
 
 		var tags []string
 		if len(post.Tags) > 0 {
@@ -830,24 +836,25 @@ func buildPostInfoListWithMedia(ctx context.Context, discoverDAO userdao.Discove
 			ReviewNote:     reviewNote,
 			SupportOnly:    post.SupportOnly, CanPlay: canPlay, LockReason: lockReason, SupportExpiresAt: expiresAt,
 			Visibility: post.Visibility, Version: post.Version, ViewCount: post.ViewCount, Status: post.Status,
-			Uuid:         post.Uuid,
-			UserId:       post.UserId,
-			Nickname:     nickname,
-			Avatar:       avatar,
-			Title:        post.Title,
-			Content:      content,
-			MediaType:    post.MediaType,
-			CoverUrl:     post.CoverUrl,
-			Tags:         tags,
-			FirstUrl:     firstUrl,
-			Width:        cardSize.Width,
-			Height:       cardSize.Height,
-			LikeCount:    post.LikeCount,
-			CommentCount: post.CommentCount,
-			CollectCount: post.CollectCount,
-			IsLiked:      likedMap[post.Uuid],
-			IsCollected:  collectedMap[post.Uuid],
-			CreatedAt:    post.CreatedAt.Format("2006-01-02 15:04:05"),
+			Uuid:          post.Uuid,
+			UserId:        post.UserId,
+			Nickname:      nickname,
+			Avatar:        avatar,
+			Title:         post.Title,
+			Content:       content,
+			MediaType:     post.MediaType,
+			CoverUrl:      post.CoverUrl,
+			CoverBlurHash: coverBlurHash,
+			Tags:          tags,
+			FirstUrl:      firstUrl,
+			Width:         cardSize.Width,
+			Height:        cardSize.Height,
+			LikeCount:     post.LikeCount,
+			CommentCount:  post.CommentCount,
+			CollectCount:  post.CollectCount,
+			IsLiked:       likedMap[post.Uuid],
+			IsCollected:   collectedMap[post.Uuid],
+			CreatedAt:     post.CreatedAt.Format("2006-01-02 15:04:05"),
 		})
 	}
 

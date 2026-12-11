@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"gorm.io/gorm"
 	"image"
+	"image/color"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
@@ -20,6 +21,8 @@ import (
 	"seekF-backend/internal/pkg/zlog"
 	"strings"
 	"time"
+
+	blurhash "github.com/bbrks/go-blurhash"
 )
 
 // DiscoverImageMaxBytes 图片上限10MB，DiscoverVideoMaxBytes 视频上限500MB。
@@ -68,6 +71,7 @@ func (s *FileServiceImpl) UploadFile(ctx context.Context, userId string, file *m
 		return nil, err
 	}
 	asset := &models.FileAsset{UserId: userId, URL: result.URL, ObjectKey: result.ObjectKey, Category: string(fileType), Size: file.Size, ContentType: "image/" + format, Width: cfg.Width, Height: cfg.Height, Verified: true, State: 0}
+	asset.BlurHash = discoverImageBlurHash(file, cfg)
 	// 先登记上传租约，数据库不可用时不产生无归属对象；标识冲突不能影响旧作品资源。
 	if err := db.GormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		dao := userdao.NewFileDAO(tx)
@@ -486,6 +490,40 @@ func validateDiscoverImage(file *multipart.FileHeader) (image.Config, string, er
 		return image.Config{}, "", fmt.Errorf("%w：图片宽高必须为正数，当前为%dx%d", ErrInvalidUpload, cfg.Width, cfg.Height)
 	}
 	return cfg, format, nil
+}
+
+// discoverImageBlurHash 对发现页上传图片采样并编码模糊占位，无法生成时保留空值。
+func discoverImageBlurHash(file *multipart.FileHeader, cfg image.Config) string {
+	// 限制为占位图执行的完整解码开销，超大尺寸图片仍可按原规则上传。
+	const maxDecodePixels = 16_000_000
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxDecodePixels/cfg.Height {
+		return ""
+	}
+	source, err := file.Open()
+	if err != nil {
+		return ""
+	}
+	defer source.Close()
+	img, _, err := image.Decode(source)
+	if err != nil {
+		return ""
+	}
+	bounds := img.Bounds()
+	width, height := min(32, bounds.Dx()), min(32, bounds.Dy())
+	sample := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := range height {
+		for x := range width {
+			r, g, b, a := img.At(bounds.Min.X+(2*x+1)*bounds.Dx()/(2*width), bounds.Min.Y+(2*y+1)*bounds.Dy()/(2*height)).RGBA()
+			// 透明像素与卡片的浅色背景混合，避免透明区域变黑。
+			white := 0xffff - a
+			sample.SetRGBA(x, y, color.RGBA{R: uint8((r + white) >> 8), G: uint8((g + white) >> 8), B: uint8((b + white) >> 8), A: 255})
+		}
+	}
+	hash, err := blurhash.Encode(4, 3, sample)
+	if err != nil {
+		return ""
+	}
+	return hash
 }
 
 // discoverImageFilename 根据真实图片格式规范化对象文件后缀，不修改图片内容。

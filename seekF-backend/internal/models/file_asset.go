@@ -15,6 +15,7 @@ type FileAsset struct {
 	ContentType string    `gorm:"type:varchar(100);comment:文件MIME类型"`
 	Width       int       `gorm:"type:int;not null;default:0;comment:文件宽度，单位像素，0表示未知"`
 	Height      int       `gorm:"type:int;not null;default:0;comment:文件高度，单位像素，0表示未知"`
+	BlurHash    string    `gorm:"column:blur_hash;type:varchar(32);not null;default:'';comment:图片模糊预览编码，空字符串表示未生成"`
 	Verified    bool      `gorm:"not null;default:0;comment:是否通过上传格式验证"`
 	State       int8      `gorm:"not null;default:0;index:idx_asset_expiry,priority:2;comment:资源状态：0上传中，1可用，2已删除，3删除中"`
 	CreatedAt   time.Time `gorm:"not null;comment:资源登记时间"`
