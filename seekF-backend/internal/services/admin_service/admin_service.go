@@ -54,7 +54,15 @@ func (s *AdminService) Overview(ctx context.Context) (*adminresp.Overview, error
 func (s *AdminService) System(ctx context.Context) *adminresp.System {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
-	result := &adminresp.System{UptimeSeconds: int64(time.Since(s.startedAt).Seconds()), HeapBytes: mem.HeapAlloc, Goroutines: runtime.NumGoroutine(), GrafanaURL: publicURL("ADMIN_GRAFANA_URL", "http://localhost:3001"), KibanaURL: publicURL("ADMIN_KIBANA_URL", "http://localhost:5601"), GeneratedAt: time.Now()}
+	result := &adminresp.System{
+		UptimeSeconds: int64(time.Since(s.startedAt).Seconds()),
+		HeapBytes:     mem.HeapAlloc,
+		Goroutines:    runtime.NumGoroutine(),
+		GrafanaURL:    publicURL("ADMIN_GRAFANA_URL", "http://localhost:3001"),
+		JaegerURL:     publicURL("ADMIN_JAEGER_URL", "http://localhost:16686"),
+		KibanaURL:     publicURL("ADMIN_KIBANA_URL", "http://localhost:5601"),
+		GeneratedAt:   time.Now(),
+	}
 	if websocket.ChatServer != nil {
 		result.OnlineUsers = websocket.ChatServer.OnlineCount()
 	}

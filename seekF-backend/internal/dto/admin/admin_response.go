@@ -53,6 +53,7 @@ type System struct {
 	OnlineUsers   int       `json:"onlineUsers"`
 	Services      []Health  `json:"services"`
 	GrafanaURL    string    `json:"grafanaUrl"`
+	JaegerURL     string    `json:"jaegerUrl"`
 	KibanaURL     string    `json:"kibanaUrl"`
 	GeneratedAt   time.Time `json:"generatedAt"`
 }

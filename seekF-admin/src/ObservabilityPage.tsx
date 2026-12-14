@@ -5,9 +5,12 @@ import {
   FileSearch,
   ArrowRight,
   ShieldCheck,
+  Workflow,
 } from "lucide-react";
 import { Card, ServiceStatus, ToolLink } from "./components";
 import type { System } from "./types";
+
+const toolButtonClass = "bg-[#123c32] text-white hover:bg-emerald-900";
 
 export default function ObservabilityPage({
   system,
@@ -27,9 +30,9 @@ export default function ObservabilityPage({
           业务概览在这里，深入排障交给专业工具。
         </p>
       </div>
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Card className="relative overflow-hidden p-7">
-          <span className="inline-flex rounded-xl bg-orange-50 p-3 text-orange-600">
+      <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-3">
+        <Card className="relative flex flex-col overflow-hidden p-7">
+          <span className="inline-flex self-start rounded-xl bg-orange-50 p-3 text-orange-600">
             <ChartNoAxesCombined className="size-7" />
           </span>
           <span className="absolute top-8 right-7 rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-500">
@@ -50,17 +53,37 @@ export default function ObservabilityPage({
               </span>
             ))}
           </div>
-          <div className="mt-8">
+          <div className="mt-auto pt-8">
             <ToolLink
               href={system?.grafanaUrl}
-              className="bg-[#123c32] text-white hover:bg-emerald-900"
+              className={toolButtonClass}
             >
               打开 Grafana
             </ToolLink>
           </div>
         </Card>
-        <Card className="relative overflow-hidden p-7">
-          <span className="inline-flex rounded-xl bg-indigo-50 p-3 text-indigo-600">
+        <Card className="relative flex flex-col overflow-hidden p-7">
+          <span className="inline-flex self-start rounded-xl bg-teal-50 p-3 text-teal-600">
+            <Workflow className="size-7" />
+          </span>
+          <span className="absolute top-8 right-7 rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-500">
+            链路追踪
+          </span>
+          <h2 className="mt-6 text-2xl font-semibold">Jaeger</h2>
+          <p className="mt-3 max-w-md text-sm leading-7 text-slate-500">
+            按服务、操作或 Trace ID 查找请求链路，查看各调用的耗时和错误。
+          </p>
+          <div className="mt-auto pt-8">
+            <ToolLink
+              href={system?.jaegerUrl}
+              className={toolButtonClass}
+            >
+              打开 Jaeger
+            </ToolLink>
+          </div>
+        </Card>
+        <Card className="relative flex flex-col overflow-hidden p-7">
+          <span className="inline-flex self-start rounded-xl bg-indigo-50 p-3 text-indigo-600">
             <FileSearch className="size-7" />
           </span>
           <span className="absolute top-8 right-7 rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-500">
@@ -81,10 +104,10 @@ export default function ObservabilityPage({
               </span>
             ))}
           </div>
-          <div className="mt-8">
+          <div className="mt-auto pt-8">
             <ToolLink
               href={system?.kibanaUrl}
-              className="border border-slate-200 text-slate-700 hover:bg-slate-50"
+              className={toolButtonClass}
             >
               打开 Kibana
             </ToolLink>

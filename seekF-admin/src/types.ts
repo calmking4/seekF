@@ -33,6 +33,7 @@ export interface System {
   onlineUsers: number;
   services: { name: string; status: "up" | "down"; detail: string }[];
   grafanaUrl: string;
+  jaegerUrl: string;
   kibanaUrl: string;
   generatedAt: string;
 }
