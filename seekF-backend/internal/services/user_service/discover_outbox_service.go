@@ -240,13 +240,18 @@ func (s *discoverEventConsumer) consume(ctx context.Context) {
 		zlog.Error(ctx, "发现页Kafka消费者未初始化")
 		return
 	}
+	kafkaConfig := configs.GetConfig().KafkaConfig
+	taskName, topic := "帖子搜索索引同步", kafkaConfig.DiscoverTopic
+	if s.target == constants.DiscoverTargetFeed {
+		taskName, topic = "关注流分发", kafkaConfig.DiscoverFeedTopic
+	}
 	for ctx.Err() == nil {
 		message, err := s.reader.FetchMessage(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			zlog.Warn(ctx, "读取发现页Kafka事件失败: "+err.Error())
+			zlog.Warn(ctx, fmt.Sprintf("读取发现页%s任务失败，Kafka主题=%s: %v", taskName, topic, err))
 			if !waitDiscoverRetry(ctx, time.Second) {
 				return
 			}
@@ -325,6 +330,7 @@ func StartDiscoverImageIndexer(ctx context.Context) {
 	}
 	go func() {
 		var collectionReady bool
+		var lastWarnAt time.Time
 		for ctx.Err() == nil {
 			err := db.GormDB.WithContext(ctx).Connection(func(conn *gorm.DB) error {
 				// 单个工作实例消费，限制后台任务对百炼在线查询配额的占用。
@@ -363,8 +369,11 @@ func StartDiscoverImageIndexer(ctx context.Context) {
 				}
 				return nil
 			})
-			if err != nil && ctx.Err() == nil {
-				zlog.Warn(ctx, "处理图片索引任务失败: "+err.Error())
+			if err == nil {
+				lastWarnAt = time.Time{}
+			} else if ctx.Err() == nil && time.Since(lastWarnAt) >= constants.DiscoverImageIndexerWarnInterval {
+				lastWarnAt = time.Now()
+				zlog.Warn(ctx, "处理图片索引任务失败，集合="+collection+": "+err.Error())
 			}
 			if !waitDiscoverRetry(ctx, time.Second) {
 				return

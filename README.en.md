@@ -20,16 +20,16 @@ The monorepo contains a Go backend, a Nuxt 4 user frontend, and a React admin co
 | --- | --- |
 | Accounts and authentication | Password login, phone and email verification codes, GitHub / Gitee OAuth, profile management, and JWT or Redis session authentication |
 | User relationships | Follow and follower lists, public profiles, blocking and unblocking, and a personal blocklist; blocking in either direction prevents private messages |
-| Private messaging | Start conversations from profiles without friend requests; text and images, history search and suggestions, WebSocket heartbeats and reconnection, persistent unread counts, pinned and deleted conversations, message context menus, recall within two minutes, personal message deletion, and profile links from avatars |
-| AI conversations | DeepSeek / Qwen / GLM, multiple conversations and history, SSE streaming, web search with sources, community post search, ASR voice input, and TTS playback |
-| MCP tools | Weather, exchange rates, web search, and post search through an independent stdio tool process |
+| Private messaging | Start conversations from profiles without friend requests; text and multiple images per message, history search and suggestions, WebSocket heartbeats and reconnection, persistent unread counts, pinned and deleted conversations, message context menus, recall within two minutes, personal message deletion, and profile links from avatars |
+| AI conversations | DeepSeek / Qwen / GLM, multiple conversations and history, multiple images per message, SSE streaming, web search with sources, community post search, ASR voice input, and TTS playback |
+| MCP tools | Weather, exchange rates, web search, and post search by text or image through an independent stdio tool process |
 | Private knowledge bases | Document management, per-user isolation, query rewriting, dense and sparse hybrid retrieval, reranking, answer citations, and highlights in document previews |
 | Content creation | Image and video posts, drafts, AI title and tag suggestions from images, video covers, resumable multipart uploads, editing and visibility controls, moderation submissions, and resubmission after rejection |
-| Community | Discovery feeds, followed-author updates and notifications, post search, profiles, comments and replies, @AI comments, likes, favorites, feedback, and in-app notifications |
+| Community | Discovery feeds, followed-author updates and notifications, post search by text or by multiple images, profiles, comments and replies, @AI comments, likes, favorites, feedback, and in-app notifications |
 | Creator analytics | Views, net follower growth, likes, favorites, support purchases, comments, and shares; view and revenue trends, 7 / 30 / 90-day filters, daily details, refresh, and CSV export |
 | Paid creator support | Creator enrollment and pricing, Alipay purchases of 30-day benefits with manual renewal, exclusive image and video access, entitlement labels, support and revenue records, and refund requests with admin review |
 | Revenue and withdrawals | Order-based revenue sharing, balances and ledgers, personal Alipay binding, automatic withdrawals, transfer status queries, unfreezing after failure, and refund-related freezes and offsets against future revenue |
-| Admin console | Admin authentication, business overview and seven-day trends, collections and commissions, online users and Go runtime status, dependency checks, post previews and moderation, takedown and restoration, support orders and refunds, withdrawal reconciliation, and Grafana / Kibana links |
+| Admin console | Admin authentication, business overview and seven-day trends, collections and commissions, online users and Go runtime status, dependency checks, post previews and moderation, takedown and restoration, support orders and refunds, withdrawal reconciliation, and Grafana / Jaeger / Kibana links |
 
 ## Technology Stack
 
@@ -45,7 +45,7 @@ The monorepo contains a Go backend, a Nuxt 4 user frontend, and a React admin co
 | AI and tools | CloudWeGo Eino / OpenAI-compatible APIs / DeepSeek, Qwen, GLM / MCP via mcp-go / RAG / ASR / TTS |
 | Authentication | JWT / Redis sessions / bcrypt / OAuth 2.0 / HttpOnly admin cookies |
 | Payments and integrations | Alipay website payments, refunds, and merchant transfers / RSA2 signing and verification / Alibaba Cloud SMS / SMTP / Seniverse / Tavily |
-| Observability | Zap JSON logs / log rotation and slow SQL logs / Prometheus / Grafana / Kibana links / pprof |
+| Observability | Zap JSON logs / log rotation and slow SQL logs / Prometheus / Grafana / OpenTelemetry / Jaeger / Kibana / pprof |
 
 ## Architecture Highlights
 
@@ -59,12 +59,12 @@ The monorepo contains a Go backend, a Nuxt 4 user frontend, and a React admin co
 
 - **Message delivery and permissions:** WebSocket carries private messages with heartbeats and reconnection. Services check user status, blocking relationships, and conversation ownership inside MySQL transactions, deduplicate by client request ID, and save messages. After commit, they acknowledge delivery and push to online users. Private chat does not depend on Kafka or Elasticsearch; Kafka handles AI comments, post search synchronization, and following-feed distribution.
 - **Unread counts and message state:** Read progress is tracked by incoming message IDs and advances monotonically under conversation locks. Recall and personal deletion consistently affect history, search, unread counts, and conversation summaries. The frontend filters stale responses.
-- **Search and feeds:** Post search uses Elasticsearch with a MySQL fallback. Private message search stays within the user's conversations and excludes personally deleted messages. Following feeds combine fan-out on write for regular authors through Outbox, Kafka, and Redis ZSets with reads from MySQL for high-follower authors. Missing caches are rebuilt; failures or older pagination fall back to MySQL. Results are checked against current permissions and paginated by time and ID.
+- **Search and feeds:** Text search uses Elasticsearch with a MySQL fallback. Image search uses Alibaba Cloud Model Studio to generate embeddings and Qdrant to find similar post images. Private message search stays within the user's conversations and excludes personally deleted messages. Following feeds combine fan-out on write for regular authors through Outbox, Kafka, and Redis ZSets with reads from MySQL for high-follower authors. Missing caches are rebuilt; failures or older pagination fall back to MySQL. Results are checked against current permissions and paginated by time and ID.
 - **Moderation and media:** Row locks and version checks prevent moderation of stale content. Public posts enter following-feed distribution after approval. OSS uploads support multipart resume; media reads support Range requests and backend visibility and entitlement checks.
 
 ### Reliability and Concurrency
 
-- **Transactional Outbox:** Post changes and events commit together before background delivery to Kafka. Consumers synchronize current post state to Elasticsearch with persistent retries, idempotency, and external version control. Only public, published, undeleted posts are searchable, and results are checked against MySQL.
+- **Transactional Outbox:** Post changes and indexing tasks commit together in MySQL. Text indexing events go through Kafka, and consumers update Elasticsearch from the current post state with persistent retries, idempotency, and version control. A background worker reads image indexing tasks directly from the Outbox and updates Qdrant. Only public, published, undeleted posts are searchable, and results are checked against MySQL.
 - **Bounded worker pools:** Generic task queues reuse a fixed number of workers. View updates use four workers, a queue capacity of 256, and five-second task timeouts, with cancellation while waiting for capacity. AI comments process batches of up to four messages with four workers, then synchronously commit Kafka offsets before reading the next batch. Backoff, stable comment IDs, and transactional deduplication prevent duplicate replies and counters.
 - **Rate limits:** Redis Lua atomically applies verification-code cooldowns and account / IP limits. Login and code checks track sliding windows and credential failures. AI requests use per-user token buckets and instance-wide concurrency limits shared with background comments. Limits return `429` with retry guidance; Redis failures return `503`.
 
@@ -72,7 +72,7 @@ The monorepo contains a Go backend, a Nuxt 4 user frontend, and a React admin co
 
 - **Payments and recovery:** RSA2-verified notifications update orders and entitlements idempotently under transactional locks. Amounts use DECIMAL storage. Background jobs query orders, close expired orders, recover refunds, and reconcile bills, with task leases supporting restart recovery.
 - **Revenue and withdrawals:** Orders retain commission rates and creator shares. Balances and ledger entries update in one transaction. Account locks, idempotency keys, and stable transfer IDs prevent overdrafts and duplicate transfers. Confirmed transfers settle balances; definitive failures unfreeze funds. Unknown results stay frozen while queries continue. Refunds coordinate with pending transfers, and future earnings offset outstanding amounts. Recipient information is encrypted and masked.
-- **Analytics and operations:** Views are deduplicated daily by user and post in Beijing time, excluding authors' own views. Follow events and relationship changes commit together; shares use request-key deduplication. Revenue is aggregated by ledger date. Structured logs, slow SQL logs, Prometheus metrics, Grafana, dependency checks, and pprof support troubleshooting.
+- **Analytics and operations:** Views are deduplicated daily by user and post in Beijing time, excluding authors' own views. Follow events and relationship changes commit together; shares use request-key deduplication. Revenue is aggregated by ledger date. Grafana shows trends from Prometheus metrics. OpenTelemetry exports request traces, and the trace ID links Jaeger traces to application and slow SQL logs in Kibana. [Backend observability guide (Chinese)](seekF-backend/docs/观测.md)
 
 ## Project Structure
 

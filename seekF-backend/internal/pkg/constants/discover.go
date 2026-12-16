@@ -138,6 +138,12 @@ const (
 	DiscoverViewTimeout = 5 * time.Second
 )
 
+// 图片索引后台任务日志。
+const (
+	// 后台任务连续失败时，告警至少间隔30秒。
+	DiscoverImageIndexerWarnInterval = 30 * time.Second
+)
+
 // 发现页后台事件状态。
 const (
 	// 事件尚待投递Kafka。

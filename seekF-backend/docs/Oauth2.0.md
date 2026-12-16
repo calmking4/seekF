@@ -250,6 +250,12 @@ return 0
 - **Client ID**: 填入 `config.toml` 或 `.env`
 - **Client Secret**: 填入 `.env`（敏感信息）
 
+## Gitee OAuth 应用配置
+
+在 Gitee OAuth 应用中填写浏览器可访问的后端回调地址，并在 `[giteeOAuthConfig]` 的 `redirectURL` 中填写同一个地址。例如经本地 Nginx 访问时，回调地址为 `http://localhost/api/user/gitee/callback`，登录完成后跳转到 `frontendRedirectURL` 配置的 `http://localhost/oauth/gitee/callback`。
+
+应用凭证通过后端 `.env` 中的 `GITEE_OAUTH_CLIENT_ID` 和 `GITEE_OAUTH_CLIENT_SECRET` 提供。发起登录和返回后端回调时使用同一个主机名，浏览器才能带上临时 Cookie。
+
 ## 安全措施
 
 1. 浏览器绑定：URL state、临时 Cookie state 必须一致，缺失或跨浏览器拒绝。

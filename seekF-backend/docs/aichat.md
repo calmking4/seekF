@@ -52,7 +52,7 @@ sequenceDiagram
 
 AI 聊天提供 `deepseek`、`qwen`、`glm`、`qwen-local`。模型池在启动时创建并复用客户端，选项可用性取决于配置和初始化结果。聊天记录保存在 MySQL。
 
-图片消息先上传 OSS，再将图片地址和文字交给模型；哪些模型支持图片，由 `[aiModelConfig]` 的 `multimodalModels` 配置判断。
+图片消息先上传 OSS。后端按上传顺序把图片和文字一起交给选中的模型。需要识别图片内容时，请选用支持图片输入的在线模型。
 
 ## 3. 工具调用：先查资料，再让模型回答
 
@@ -64,7 +64,9 @@ MCP 是后端与工具服务之间的通信协议。主服务启动独立的 `cm
 | `get_exchange_rate` | 查询汇率 | `base_currency`、`target_currency` |
 | `web_search` | 通过 Tavily 搜索网页 | `query` |
 | `search_discover_posts_by_text` | 按文字搜索平台帖子 | `keyword`、`limit` |
-| `search_discover_posts_by_image` | 按聊天图片搜索平台帖子 | 聊天后端提供图片附件 |
+| `search_discover_posts_by_image` | 按聊天图片搜索平台帖子 | 可选 `image_index`，从 1 开始。图片由聊天后端提供 |
+
+例如，发两张图后问「用第 2 张图搜帖子」，工具会搜索第 2 张。只说「用这些图搜帖子」时，工具会逐张搜索，把重复命中的帖子合并到结果中。
 
 关闭“联网搜索”只会从本轮工具列表中移除 `web_search`，其他工具仍可使用。帖子工具的用户身份由后端注入，用于过滤当前用户不能访问的内容。
 
@@ -216,7 +218,7 @@ flowchart TD
 | `model_type` | 必填，选择模型类型 |
 | `content` | 提问文字 |
 | `image` | 可重复的可选图片字段，最多 5 张。支持 JPEG、PNG、WebP，单张最大 8 MB |
-| `image_url` | 已有图片地址；图片能否作为输入取决于模型配置 |
+| `image_url` | 已有图片地址，用于兼容单图请求 |
 | `use_knowledge` | 是否检索用户知识库 |
 | `use_web_search` | 是否允许网页搜索工具 |
 
