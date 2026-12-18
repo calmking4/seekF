@@ -11,7 +11,7 @@ import (
 	"seekF-backend/internal/pkg/zlog"
 )
 
-// aiCommentReader 只暴露批次调度所需的读取和同步提交能力。
+// aiCommentReader 由 *kafka.Reader 实现，提供批次调度所需的读取和同步提交能力。
 type aiCommentReader interface {
 	FetchMessage(context.Context) (kafka.Message, error)
 	CommitMessages(context.Context, ...kafka.Message) error

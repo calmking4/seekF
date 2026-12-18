@@ -8,7 +8,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// CustomClaims 自定义载荷，看你系统需要存什么
+// CustomClaims 实现 jwt.Claims，保存令牌的标准声明和用户身份信息。
 type CustomClaims struct {
 	Id       uint64 `json:"id"`
 	UUID     string `json:"uuid"`

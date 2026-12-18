@@ -31,7 +31,7 @@ var tokenScript string
 
 var evaluate = redis.EvalRateLimit
 
-// Error 表示限流拒绝或限流依赖不可用，RetryAfter为建议等待时长。
+// Error 的指针实现 error，表示限流拒绝或限流依赖不可用，RetryAfter 为建议等待时长。
 type Error struct {
 	Message    string
 	Status     int

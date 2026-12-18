@@ -27,12 +27,12 @@ import (
 // ErrDiscoverEventInvalid 表示消息没有对应的持久化事件，应记录异常后跳过。
 var ErrDiscoverEventInvalid = errors.New("发现页事件无效")
 
-// DiscoverEventWriter 提供同步确认的Kafka写入能力。
+// DiscoverEventWriter 由 *kafka.Writer 实现，提供同步确认的 Kafka 消息投递。
 type DiscoverEventWriter interface {
 	WriteMessages(context.Context, ...kafka.Message) error
 }
 
-// DiscoverEventReader 显式读取与提交Kafka位点，禁止处理前自动提交。
+// DiscoverEventReader 由 *kafka.Reader 实现，供消费者读取消息并在处理完成后显式提交 Kafka 位点。
 type DiscoverEventReader interface {
 	FetchMessage(context.Context) (kafka.Message, error)
 	CommitMessages(context.Context, ...kafka.Message) error

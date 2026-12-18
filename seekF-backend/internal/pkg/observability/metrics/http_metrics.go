@@ -8,7 +8,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// HTTPMetrics 持有HTTP请求计数器与耗时直方图，由注册表导出、中间件更新。
+// HTTPMetrics 的指针实现 middlewares.HTTPMetricsRecorder，更新 HTTP 请求计数器和耗时直方图。
 type HTTPMetrics struct {
 	requests *prometheus.CounterVec
 	duration *prometheus.HistogramVec

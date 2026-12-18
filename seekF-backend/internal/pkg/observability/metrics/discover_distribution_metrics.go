@@ -26,7 +26,7 @@ func initDistributionMetrics() {
 	})
 }
 
-// distributionCollector 合并分发积压、Redis收件箱读取及共享运行指标。
+// distributionCollector 的指针实现 prometheus.Collector，汇总分发积压、Redis 收件箱读取及共享运行指标。
 type distributionCollector struct{ pending, success *prometheus.Desc }
 
 // NewDiscoverDistributionCollector 创建关注分发采集器，统一由路由注册。

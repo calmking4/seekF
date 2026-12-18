@@ -10,7 +10,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// discoverOutboxCollector 自定义Prometheus采集器，一次数据库查询生成多个Outbox指标。
+// discoverOutboxCollector 的指针实现 prometheus.Collector，一次数据库查询生成多个 Outbox 指标。
 type discoverOutboxCollector struct {
 	pending *prometheus.Desc
 	oldest  *prometheus.Desc

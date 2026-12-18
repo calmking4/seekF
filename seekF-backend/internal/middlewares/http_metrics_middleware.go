@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// webSocketResponseWriter 将已成功劫持的WebSocket握手状态提供给观测中间件。
+// webSocketResponseWriter 实现 gin.ResponseWriter，通过 Status 报告已成功劫持的 WebSocket 握手状态。
 type webSocketResponseWriter struct {
 	gin.ResponseWriter
 }

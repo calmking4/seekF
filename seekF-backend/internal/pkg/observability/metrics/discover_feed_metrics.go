@@ -44,7 +44,7 @@ func RecordDiscoverFeedFallback(source string) {
 	}
 }
 
-// discoverActivityCollector 从真实业务记录导出近7天有效互动，避免以请求次数替代有效数据。
+// discoverActivityCollector 的指针实现 prometheus.Collector，从业务记录导出近 7 天的有效互动指标。
 type discoverActivityCollector struct {
 	counts  *prometheus.Desc
 	success *prometheus.Desc

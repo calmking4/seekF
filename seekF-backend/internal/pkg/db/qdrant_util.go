@@ -356,7 +356,7 @@ func parseSearchResults(result []*qdrant.ScoredPoint) ([]VectorSearchResult, err
 	return results, nil
 }
 
-// Close 关闭Qdrant客户端连接
+// Close 实现 io.Closer，关闭 Qdrant 客户端连接。
 func (q *QdrantUtil) Close() error {
 	return q.client.Close()
 }

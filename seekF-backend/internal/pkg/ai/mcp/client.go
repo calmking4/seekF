@@ -26,7 +26,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// tracingClient 为通过stdio发送的工具调用传递链路上下文。
+// tracingClient 实现 client.MCPClient，为经由 stdio 发送的工具调用传递链路上下文。
 type tracingClient struct {
 	*client.Client
 }

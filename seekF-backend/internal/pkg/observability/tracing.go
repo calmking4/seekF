@@ -107,6 +107,7 @@ func outboundHTTPSpanName(_ string, req *http.Request) string {
 	return "HTTP " + req.Method
 }
 
+// outboundHTTPTransport 实现 http.RoundTripper，包装底层传输并记录出站请求的链路信息。
 type outboundHTTPTransport struct {
 	base http.RoundTripper
 }

@@ -18,12 +18,13 @@ import (
 
 var GormDB *gorm.DB
 
-// mysqlLogger 使用 GORM 的日志格式，并将调用上下文传给 Zap。
+// mysqlLogger 实现 GORM 的 logger.Interface 和 gorm.ParamsFilter。
+// 沿用 GORM 的日志格式，并将调用上下文传给 Zap。
 type mysqlLogger struct {
 	logger.Config
 }
 
-// gormWriter 将 GORM 已格式化的文本写入慢 SQL 日志。
+// gormWriter 实现 GORM 的 logger.Writer，将日志正文和请求上下文传给 zlog.SlowSQL。
 type gormWriter struct {
 	ctx context.Context
 }

@@ -22,7 +22,7 @@ type ttsStreamEvent struct {
 	} `json:"error"`
 }
 
-// ssePCMReader 将智谱 TTS 的 SSE（base64 PCM）转为裸 PCM 字节流
+// ssePCMReader 的指针实现 io.Reader，将智谱 TTS 的 SSE 数据解码为 PCM 字节流。
 type ssePCMReader struct {
 	scanner *bufio.Scanner
 	pcmBuf  []byte
@@ -111,7 +111,7 @@ func (r *ssePCMReader) decodeEvent(payload string) error {
 	return nil
 }
 
-// ssePCMReadCloser 包装底层 HTTP 响应体，Close 时一并关闭
+// ssePCMReadCloser 的指针实现 io.ReadCloser，读取 PCM 数据并在 Close 时关闭底层 HTTP 响应体。
 type ssePCMReadCloser struct {
 	*ssePCMReader
 	underlying io.ReadCloser
