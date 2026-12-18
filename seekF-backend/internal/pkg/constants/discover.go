@@ -27,11 +27,21 @@ const (
 	DiscoverInterestWindow = 30 * 24 * time.Hour
 )
 
-// 热榜更新周期与互动统计窗口。
+// 热榜分钟桶、聚合周期及 Redis 操作时限。
 const (
-	// 热榜按北京时间每两小时更新一个排名版本。
-	DiscoverHotRefresh = 2 * time.Hour
-	// 热榜统计近7天真实互动。
+	// 热榜统计最近60个分钟桶，包含当前分钟。
+	DiscoverHotMinutes = 60
+	// 分钟桶从该分钟开始保留2小时。
+	DiscoverHotBucketTTL = 2 * time.Hour
+	// 首屏在同一个两分钟周期内共享榜单。
+	DiscoverHotRefresh = 2 * time.Minute
+	// 单次热榜 Redis 操作最多等待1秒。
+	DiscoverHotRedisTimeout = time.Second
+)
+
+// 推荐候选的互动统计窗口。
+const (
+	// 以最近7天互动计算推荐候选的活跃度。
 	DiscoverActivityWindow = 7 * 24 * time.Hour
 )
 

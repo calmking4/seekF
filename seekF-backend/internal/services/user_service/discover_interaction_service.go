@@ -3,10 +3,12 @@ package userservice
 import (
 	"context"
 	"fmt"
+	"time"
 
 	userdao "seekF-backend/internal/dao/user_dao"
 	"seekF-backend/internal/models"
 	aipkg "seekF-backend/internal/pkg/ai"
+	"seekF-backend/internal/pkg/constants"
 	"seekF-backend/internal/pkg/db"
 	"seekF-backend/internal/pkg/util"
 
@@ -124,6 +126,8 @@ func (s *DiscoverInteractionServiceImpl) ListLikedPosts(ctx context.Context, use
 // SetLike 在同一事务中设置点赞状态、校准计数并写入通知，重复请求保持幂等。
 func (s *DiscoverInteractionServiceImpl) SetLike(ctx context.Context, userId, targetUuid string, liked bool, isComment bool) (bool, int, error) {
 	var count int
+	var post *models.DiscoverPost
+	var previous, current userdao.DiscoverHotActivity
 	err := db.GormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txDiscoverDAO := userdao.NewDiscoverDAO(tx)
 		var targetId int64
@@ -148,7 +152,8 @@ func (s *DiscoverInteractionServiceImpl) SetLike(ctx context.Context, userId, ta
 			}
 			targetId, owner = comment.Id, comment.UserId
 		} else {
-			post, err := txDiscoverDAO.FindPostByUuidForUpdate(ctx, targetUuid)
+			var err error
+			post, err = txDiscoverDAO.FindPostByUuidForUpdate(ctx, targetUuid)
 			if err != nil {
 				return fmt.Errorf("查询帖子失败: %w", err)
 			}
@@ -165,13 +170,16 @@ func (s *DiscoverInteractionServiceImpl) SetLike(ctx context.Context, userId, ta
 		changed := liked != (existing != nil)
 		if changed {
 			if liked {
-				if err := txDiscoverDAO.CreateLike(ctx, &models.DiscoverLike{UserId: userId, TargetUuid: targetUuid}); err != nil {
+				like := &models.DiscoverLike{UserId: userId, TargetUuid: targetUuid, CreatedAt: time.Now().Truncate(time.Second)}
+				if err := txDiscoverDAO.CreateLike(ctx, like); err != nil {
 					return fmt.Errorf("保存点赞失败: %w", err)
 				}
+				current = userdao.DiscoverHotActivity{ID: like.Id, CreatedAt: like.CreatedAt}
 			} else {
 				if err := txDiscoverDAO.DeleteLike(ctx, userId, targetUuid); err != nil {
 					return fmt.Errorf("取消点赞失败: %w", err)
 				}
+				previous = userdao.DiscoverHotActivity{ID: existing.Id, CreatedAt: existing.CreatedAt}
 			}
 		}
 		// 保留按真实唯一用户数校准计数的行为，兼容遗留重复记录。
@@ -202,12 +210,17 @@ func (s *DiscoverInteractionServiceImpl) SetLike(ctx context.Context, userId, ta
 	if err != nil {
 		return false, 0, err
 	}
+	if post != nil && post.UserId != userId {
+		updateDiscoverHotActivity(ctx, post, "like", constants.DiscoverLikeWeight, previous, current)
+	}
 	return liked, count, nil
 }
 
 // AddComment 保存评论并通知作者或被回复者。
 func (s *DiscoverInteractionServiceImpl) AddComment(ctx context.Context, userId, postUuid string, parentUuid, replyToUserId, content string) (*CommentInfo, error) {
 	var post *models.DiscoverPost
+	var previous userdao.DiscoverHotActivity
+	var contributesToHot bool
 	replyRecipient := replyToUserId
 
 	commentUUID := "C" + util.GetNowAndLenRandomString(11)
@@ -245,6 +258,14 @@ func (s *DiscoverInteractionServiceImpl) AddComment(ctx context.Context, userId,
 			}
 		}
 		comment.PostId = post.Id
+		contributesToHot = userId != post.UserId && userId != constants.AIAssistantUserId
+		if contributesToHot {
+			previous, err = userdao.NewDiscoverRankingDAO(tx).FindLatestHotComment(ctx, userId, post.Id)
+			if err != nil {
+				return fmt.Errorf("查询热榜上次评论失败: %w", err)
+			}
+		}
+		comment.CreatedAt = time.Now().Truncate(time.Second)
 		if err := txDiscoverDAO.CreateComment(ctx, comment); err != nil {
 			return fmt.Errorf("评论失败: %v", err)
 		}
@@ -262,6 +283,9 @@ func (s *DiscoverInteractionServiceImpl) AddComment(ctx context.Context, userId,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if contributesToHot {
+		updateDiscoverHotActivity(ctx, post, "comment", constants.DiscoverCommentWeight, previous, userdao.DiscoverHotActivity{ID: comment.Id, CreatedAt: comment.CreatedAt})
 	}
 
 	user, _ := s.userInfoDAO.FindUserByUuid(ctx, userId)
@@ -540,49 +564,52 @@ func (s *DiscoverInteractionServiceImpl) ListCollectedPosts(ctx context.Context,
 
 // CollectPost 保存收藏及通知，并在事务内维护收藏夹和帖子计数。
 func (s *DiscoverInteractionServiceImpl) CollectPost(ctx context.Context, userId, postUuid, folderUuid string) (bool, int, error) {
-	post, err := s.discoverDAO.FindPostByUuid(ctx, postUuid)
-	if err != nil {
-		return false, 0, err
-	}
-	if !canViewUnblockedDiscoverPost(ctx, db.GormDB.WithContext(ctx), post, userId) {
-		return false, 0, fmt.Errorf("帖子不存在")
-	}
-
-	folder, err := s.discoverDAO.FindFolderByUuid(ctx, folderUuid)
-	if err != nil {
-		return false, 0, err
-	}
-	if folder == nil {
-		return false, 0, fmt.Errorf("收藏夹不存在")
-	}
-	if folder.UserId != userId {
-		return false, 0, fmt.Errorf("无权操作此收藏夹")
-	}
-
-	// 检查是否已在该收藏夹中收藏
-	existing, _ := s.discoverDAO.FindCollectionInFolder(ctx, userId, folder.Id, postUuid)
-	if existing != nil {
-		return false, 0, fmt.Errorf("该帖子已在此收藏夹中")
-	}
-	previousCollection, err := s.discoverDAO.FindCollectionByUserAndTarget(ctx, userId, postUuid)
-	if err != nil {
-		return false, 0, fmt.Errorf("查询收藏状态失败: %w", err)
-	}
-
-	err = db.GormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-
+	var post *models.DiscoverPost
+	var previous, current userdao.DiscoverHotActivity
+	err := db.GormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txDiscoverDAO := userdao.NewDiscoverDAO(tx)
-
+		// 与取消收藏使用相同的持锁顺序，串行计算跨收藏夹的有效贡献。
+		folder, err := txDiscoverDAO.FindFolderForUpdate(ctx, folderUuid)
+		if err != nil {
+			return fmt.Errorf("查询收藏夹失败: %w", err)
+		}
+		if folder == nil {
+			return fmt.Errorf("收藏夹不存在")
+		}
+		if folder.UserId != userId {
+			return fmt.Errorf("无权操作此收藏夹")
+		}
+		post, err = txDiscoverDAO.FindPostByUuidForUpdate(ctx, postUuid)
+		if err != nil {
+			return fmt.Errorf("查询收藏帖子失败: %w", err)
+		}
+		if !canViewUnblockedDiscoverPost(ctx, tx, post, userId) {
+			return fmt.Errorf("帖子不存在")
+		}
+		existing, err := txDiscoverDAO.FindCollectionInFolder(ctx, userId, folder.Id, postUuid)
+		if err != nil {
+			return fmt.Errorf("查询收藏记录失败: %w", err)
+		}
+		if existing != nil {
+			return fmt.Errorf("该帖子已在此收藏夹中")
+		}
+		if post.UserId != userId {
+			previous, err = userdao.NewDiscoverRankingDAO(tx).FindLatestHotCollection(ctx, userId, postUuid)
+			if err != nil {
+				return fmt.Errorf("查询已有收藏失败: %w", err)
+			}
+		}
 		col := &models.DiscoverCollection{
 			UserId:     userId,
 			FolderId:   folder.Id,
 			TargetUuid: postUuid,
+			CreatedAt:  time.Now().Truncate(time.Second),
 		}
 		if err := txDiscoverDAO.CreateCollection(ctx, col); err != nil {
 			return err
 		}
 		// 收藏多个文件夹时只在首次收藏发送通知，与收藏写入保持同一事务。
-		if previousCollection == nil && post.UserId != userId {
+		if previous.ID == 0 && post.UserId != userId {
 			if err := userdao.NewNotificationDAO(tx).CreateNotification(ctx, &models.Notification{
 				UserId: post.UserId, ActorId: userId, Type: NotificationTypeCollectPost,
 				TargetUuid: postUuid, Content: "收藏了你的帖子：" + truncateContent(post.Title, 50),
@@ -597,18 +624,17 @@ func (s *DiscoverInteractionServiceImpl) CollectPost(ctx context.Context, userId
 		if err := txDiscoverDAO.IncrementCollectCount(ctx, post.Id); err != nil {
 			return fmt.Errorf("更新帖子收藏数失败: %w", err)
 		}
+		current = userdao.DiscoverHotActivity{ID: col.Id, CreatedAt: col.CreatedAt}
 		return nil
 	})
 	if err != nil {
 		return false, 0, err
 	}
 
-	updatedPost, _ := s.discoverDAO.FindPostByUuid(ctx, postUuid)
-	collectCount := 0
-	if updatedPost != nil {
-		collectCount = updatedPost.CollectCount
+	if post.UserId != userId {
+		updateDiscoverHotActivity(ctx, post, "collect", constants.DiscoverCollectWeight, previous, current)
 	}
-	return true, collectCount, nil
+	return true, post.CollectCount + 1, nil
 }
 
 // UncollectPost 允许移除失效收藏，事务内加锁并幂等更新收藏夹和帖子计数。
@@ -617,6 +643,8 @@ func (s *DiscoverInteractionServiceImpl) UncollectPost(ctx context.Context, user
 		return false, 0, fmt.Errorf("缺少取消收藏所需的信息")
 	}
 	collectCount := 0
+	var post *models.DiscoverPost
+	var previous, current userdao.DiscoverHotActivity
 	err := db.GormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txDiscoverDAO := userdao.NewDiscoverDAO(tx)
 		// 与收藏写入的收藏夹计数、帖子计数顺序一致，避免交叉持锁。
@@ -630,7 +658,7 @@ func (s *DiscoverInteractionServiceImpl) UncollectPost(ctx context.Context, user
 		if folder.UserId != userId {
 			return fmt.Errorf("只能取消自己收藏夹中的收藏")
 		}
-		post, err := txDiscoverDAO.FindCollectionPostForUpdate(ctx, postUuid)
+		post, err = txDiscoverDAO.FindCollectionPostForUpdate(ctx, postUuid)
 		if err != nil {
 			return fmt.Errorf("查询收藏帖子失败: %w", err)
 		}
@@ -642,8 +670,21 @@ func (s *DiscoverInteractionServiceImpl) UncollectPost(ctx context.Context, user
 			collectCount = post.CollectCount
 		}
 		if existing != nil {
+			rankingDAO := userdao.NewDiscoverRankingDAO(tx)
+			if post != nil && post.UserId != userId {
+				previous, err = rankingDAO.FindLatestHotCollection(ctx, userId, postUuid)
+				if err != nil {
+					return fmt.Errorf("查询取消前的热榜收藏失败: %w", err)
+				}
+			}
 			if err := txDiscoverDAO.DeleteCollection(ctx, userId, folder.Id, postUuid); err != nil {
 				return fmt.Errorf("删除收藏记录失败: %w", err)
+			}
+			if previous.ID != 0 {
+				current, err = rankingDAO.FindLatestHotCollection(ctx, userId, postUuid)
+				if err != nil {
+					return fmt.Errorf("查询取消后的热榜收藏失败: %w", err)
+				}
 			}
 			if err := txDiscoverDAO.DecrementFolderPostCount(ctx, folder.Id); err != nil {
 				return fmt.Errorf("更新收藏夹帖子数失败: %w", err)
@@ -675,6 +716,9 @@ func (s *DiscoverInteractionServiceImpl) UncollectPost(ctx context.Context, user
 		return false, 0, err
 	}
 
+	if post != nil && post.UserId != userId {
+		updateDiscoverHotActivity(ctx, post, "collect", constants.DiscoverCollectWeight, previous, current)
+	}
 	return false, collectCount, nil
 }
 

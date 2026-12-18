@@ -26,6 +26,8 @@ import (
 	"seekF-backend/internal/pkg/zlog"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
@@ -87,8 +89,14 @@ type rankedFeedSession struct {
 	HotKey    string   `json:"hot_key,omitempty"`
 }
 
-// discoverHotCacheMu 防止本进程并发首屏请求重复生成并覆盖同一版热榜。
-var discoverHotCacheMu sync.Mutex
+// discoverHotBuilds 按榜单缓存键合并本进程内并发的首屏聚合。
+var discoverHotBuilds singleflight.Group
+
+// discoverHotSnapshot 保存已发布快照的键及有序帖子 ID 数据。
+type discoverHotSnapshot struct {
+	key     string
+	payload string
+}
 
 // FollowingAuthorInfo 关注栏作者及确认更新所需的服务端快照。
 type FollowingAuthorInfo struct {
@@ -193,9 +201,13 @@ func (s *DiscoverFeedServiceImpl) RecordDiscoverClick(ctx context.Context, userI
 		return fmt.Errorf("请先登录")
 	}
 	created := false
+	var post *models.DiscoverPost
+	var previous userdao.DiscoverHotActivity
+	click := &models.DiscoverClick{UserId: userId, PostUuid: input.PostUuid, Source: input.Source}
 	err := db.GormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		dao := userdao.NewDiscoverDAO(tx)
-		post, err := dao.FindPostByUuidForUpdate(ctx, input.PostUuid)
+		var err error
+		post, err = dao.FindPostByUuidForUpdate(ctx, input.PostUuid)
 		if err != nil {
 			return fmt.Errorf("读取点击帖子失败: %w", err)
 		}
@@ -205,15 +217,24 @@ func (s *DiscoverFeedServiceImpl) RecordDiscoverClick(ctx context.Context, userI
 		if post.UserId == userId {
 			return nil
 		}
-		now := time.Now()
-		created, err = userdao.NewDiscoverRankingDAO(tx).SaveClick(ctx, &models.DiscoverClick{UserId: userId, PostUuid: post.Uuid, Source: input.Source, ClickDay: now.In(time.FixedZone("北京时间", 8*3600)).Format("2006-01-02"), CreatedAt: now})
+		click.CreatedAt = time.Now().Truncate(time.Second)
+		click.ClickDay = click.CreatedAt.In(time.FixedZone("北京时间", 8*3600)).Format("2006-01-02")
+		rankingDAO := userdao.NewDiscoverRankingDAO(tx)
+		created, err = rankingDAO.SaveClick(ctx, click)
 		if err != nil {
 			return fmt.Errorf("保存帖子点击失败: %w", err)
+		}
+		if created {
+			previous, err = rankingDAO.FindPreviousHotClick(ctx, click)
+			if err != nil {
+				return fmt.Errorf("查询热榜上次点击失败: %w", err)
+			}
 		}
 		return nil
 	})
 	if err == nil && created {
 		businessmetrics.RecordDiscoverClick()
+		updateDiscoverHotActivity(ctx, post, "click", constants.DiscoverClickWeight, previous, userdao.DiscoverHotActivity{ID: click.Id, CreatedAt: click.CreatedAt})
 	}
 	return err
 }
@@ -408,7 +429,15 @@ func (s *DiscoverFeedServiceImpl) listRankedFeed(ctx context.Context, userId str
 		if boundary.Mode != "ranked" {
 			return nil, fmt.Errorf("推荐游标无效，请刷新列表")
 		}
-		payload, err := redispkg.GetKeyNilIsErr(key)
+		var payload string
+		var err error
+		if input.Source == "hot" {
+			payload, err = redispkg.GetKeyNilIsErr(key + ":" + boundary.Version)
+		}
+		if input.Source != "hot" || err != nil {
+			// 兼容使用旧会话键的热榜游标。
+			payload, err = redispkg.GetKeyNilIsErr(key)
+		}
 		if err != nil || json.Unmarshal([]byte(payload), &session) != nil {
 			return nil, ErrDiscoverSessionExpired
 		}
@@ -444,7 +473,11 @@ func (s *DiscoverFeedServiceImpl) listRankedFeed(ctx context.Context, userId str
 			var payload []byte
 			payload, err = json.Marshal(session)
 			if err == nil {
-				err = redispkg.SetKeyEx(key, string(payload), constants.DiscoverRankingSessionTTL)
+				if session.HotKey != "" {
+					err = saveDiscoverHotSession(ctx, key+":"+session.Version, session.HotKey, string(payload))
+				} else {
+					err = redispkg.SetKeyEx(key, string(payload), constants.DiscoverRankingSessionTTL)
+				}
 			}
 		}
 		if err != nil || ids == nil {
@@ -459,6 +492,26 @@ func (s *DiscoverFeedServiceImpl) listRankedFeed(ctx context.Context, userId str
 		session.Ids = ids
 	}
 	return s.rankedFeedPage(ctx, userId, input, boundary, session.Ids)
+}
+
+// saveDiscoverHotSession 保存独立分页会话并保证其引用的快照在会话有效期内可读。
+func saveDiscoverHotSession(ctx context.Context, sessionKey, snapshotKey, payload string) error {
+	const script = `
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl == -2 then return 0 end
+if ttl >= 0 and ttl < tonumber(ARGV[2]) then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
+redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
+return 1`
+	attempt, cancel := context.WithTimeout(ctx, constants.DiscoverHotRedisTimeout)
+	defer cancel()
+	saved, err := redispkg.GetClient().Eval(attempt, script, []string{snapshotKey, sessionKey}, payload, constants.DiscoverRankingSessionTTL.Milliseconds()).Int()
+	if err != nil {
+		return fmt.Errorf("保存热榜分页会话失败: %w", err)
+	}
+	if saved == 0 {
+		return ErrDiscoverSessionExpired
+	}
+	return nil
 }
 
 // rankedFeedPage 按固定顺序批量核查当前权限，过滤后继续取候选直到填满或耗尽。
@@ -503,38 +556,147 @@ scanCandidates:
 	return result, nil
 }
 
-// createHotRanking 首次访问生成共享两小时版本，返回排名和供会话引用的缓存键。
+// createHotRanking 读取或合并生成本轮热榜快照，返回供分页会话引用的缓存键。
 func (s *DiscoverFeedServiceImpl) createHotRanking(ctx context.Context, mediaType *int8) ([]string, string, error) {
-	discoverHotCacheMu.Lock()
-	defer discoverHotCacheMu.Unlock()
-	bucket := time.Now().Truncate(constants.DiscoverHotRefresh)
+	now := time.Now()
 	media := int8(-1)
 	if mediaType != nil {
 		media = *mediaType
 	}
-	key := fmt.Sprintf("discover:hot:%d:%d", media, bucket.Unix())
-	if payload, err := redispkg.GetKeyNilIsErr(key); err == nil {
-		var ids []string
-		if json.Unmarshal([]byte(payload), &ids) == nil && ids != nil {
-			// 只延长同版排名的缓存寿命，保证新建的30分钟会话仍可引用，不重新排序。
-			err := redispkg.SetKeyEx(key, payload, constants.DiscoverHotRefresh+constants.DiscoverRankingSessionTTL)
-			return ids, key, err
+	key := fmt.Sprintf("discover:hot:window:%d:%d", media, now.Truncate(constants.DiscoverHotRefresh).Unix())
+	readCtx, cancel := context.WithTimeout(ctx, constants.DiscoverHotRedisTimeout)
+	snapshot, err := readDiscoverHotSnapshot(readCtx, key)
+	cancel()
+	if errors.Is(err, redis.Nil) {
+		result := discoverHotBuilds.DoChan(key, func() (any, error) {
+			buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), constants.DiscoverHotRedisTimeout)
+			defer cancel()
+			return buildDiscoverHotSnapshot(buildCtx, key, now, media)
+		})
+		select {
+		case <-ctx.Done():
+			return nil, "", ctx.Err()
+		case built := <-result:
+			if built.Err != nil {
+				return nil, "", built.Err
+			}
+			snapshot = built.Val.(discoverHotSnapshot)
 		}
+	} else if err != nil {
+		return nil, "", fmt.Errorf("读取热榜快照失败: %w", err)
 	}
-	candidates, err := s.rankingDAO.ListRankingCandidates(ctx, "", "hot", nil, mediaType, bucket)
+	var ids []string
+	if err := json.Unmarshal([]byte(snapshot.payload), &ids); err != nil {
+		return nil, "", fmt.Errorf("解析热榜快照失败: %w", err)
+	}
+	return ids, snapshot.key, nil
+}
+
+// readDiscoverHotSnapshot 通过窗口引用原子读取仍可复用的快照。
+func readDiscoverHotSnapshot(ctx context.Context, key string) (discoverHotSnapshot, error) {
+	const script = `
+local version = redis.call('GET', KEYS[1])
+if not version then return nil end
+local payload = redis.call('GET', version)
+if not payload then return nil end
+return {version, payload}`
+	parts, err := redispkg.GetClient().Eval(ctx, script, []string{key}).StringSlice()
 	if err != nil {
-		return nil, "", err
+		return discoverHotSnapshot{}, err
 	}
-	ids := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		ids = append(ids, candidate.Uuid)
+	return discoverHotSnapshot{key: parts[0], payload: parts[1]}, nil
+}
+
+// buildDiscoverHotSnapshot 在 Redis 内原子复查并发布不可变快照，空榜也可复用。
+func buildDiscoverHotSnapshot(ctx context.Context, key string, now time.Time, media int8) (discoverHotSnapshot, error) {
+	const script = `
+local version = redis.call('GET', KEYS[1])
+if version then
+	local cached = redis.call('GET', version)
+	if cached then return {version, cached} end
+end
+redis.call('ZUNIONSTORE', KEYS[3], #KEYS - 3, unpack(KEYS, 4))
+redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', 0)
+local ids = redis.call('ZREVRANGE', KEYS[3], 0, tonumber(ARGV[1]) - 1)
+redis.call('DEL', KEYS[3])
+local payload = '[]'
+if #ids > 0 then payload = cjson.encode(ids) end
+redis.call('SET', KEYS[2], payload, 'EX', ARGV[2])
+redis.call('SET', KEYS[1], KEYS[2], 'EX', ARGV[3])
+return {KEYS[2], payload}`
+	snapshotKey := "discover:hot:snapshot:" + uuid.NewString()
+	keys := []string{key, snapshotKey, key + ":scores"}
+	minute := now.Truncate(time.Minute)
+	for range constants.DiscoverHotMinutes {
+		if media == -1 {
+			keys = append(keys, discoverHotBucketKey(0, minute), discoverHotBucketKey(1, minute))
+		} else {
+			keys = append(keys, discoverHotBucketKey(media, minute))
+		}
+		minute = minute.Add(-time.Minute)
 	}
-	payload, err := json.Marshal(ids)
+	ttl := constants.DiscoverHotRefresh + constants.DiscoverRankingSessionTTL
+	parts, err := redispkg.GetClient().Eval(ctx, script, keys, constants.DiscoverRankingPoolLimit, int64(ttl/time.Second), int64(constants.DiscoverHotRefresh/time.Second)).StringSlice()
 	if err != nil {
-		return nil, "", fmt.Errorf("编码热榜缓存失败: %w", err)
+		return discoverHotSnapshot{}, fmt.Errorf("聚合热榜分钟桶失败: %w", err)
 	}
-	err = redispkg.SetKeyEx(key, string(payload), constants.DiscoverHotRefresh+constants.DiscoverRankingSessionTTL)
-	return ids, key, err
+	return discoverHotSnapshot{key: parts[0], payload: parts[1]}, nil
+}
+
+// discoverHotBucketKey 按图文或视频及分钟起点定位计分 ZSet。
+func discoverHotBucketKey(media int8, minute time.Time) string {
+	return fmt.Sprintf("discover:hot:minute:%d:%d", media, minute.Truncate(time.Minute).Unix())
+}
+
+// updateDiscoverHotActivity 在事务提交后撤回旧贡献并写入当前贡献，失败时记录日志。
+func updateDiscoverHotActivity(ctx context.Context, post *models.DiscoverPost, kind string, weight float64, previous, current userdao.DiscoverHotActivity) {
+	if previous.ID == current.ID {
+		return
+	}
+	const script = `
+for i = 1, #KEYS, 2 do
+	local scores, activity = KEYS[i], KEYS[i + 1]
+	local j = 4 + (i - 1) / 2 * 3
+	local record, delta, expires = ARGV[j], tonumber(ARGV[j + 1]), ARGV[j + 2]
+	if redis.call('HSETNX', activity, ARGV[2] .. ':' .. i, 1) == 1 then
+		local balance = redis.call('HINCRBY', activity, record, delta)
+		local change = 0
+		if balance > 0 and balance - delta <= 0 then change = tonumber(ARGV[3]) end
+		if balance <= 0 and balance - delta > 0 then change = -tonumber(ARGV[3]) end
+		if change ~= 0 then
+			local score = tonumber(redis.call('ZINCRBY', scores, change, ARGV[1]))
+			if score == 0 then redis.call('ZREM', scores, ARGV[1]) end
+		end
+		redis.call('EXPIREAT', scores, expires)
+		redis.call('EXPIREAT', activity, expires)
+	end
+end
+return 1`
+	// 每笔互动独立记账。撤回先到或遇到上线前的记录时，不会扣掉其他用户的得分。
+	now := time.Now()
+	var keys []string
+	args := []any{post.Uuid, "op:" + uuid.NewString(), weight}
+	for _, change := range []struct {
+		activity userdao.DiscoverHotActivity
+		delta    int
+	}{{previous, -1}, {current, 1}} {
+		minute := change.activity.CreatedAt.Truncate(time.Minute)
+		expires := minute.Add(constants.DiscoverHotBucketTTL)
+		if change.activity.ID == 0 || !expires.After(now) {
+			continue
+		}
+		key := discoverHotBucketKey(post.MediaType, minute)
+		keys = append(keys, key, key+":activity")
+		args = append(args, fmt.Sprintf("%s:%d", kind, change.activity.ID), change.delta, expires.Unix())
+	}
+	if len(keys) == 0 {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), constants.DiscoverHotRedisTimeout)
+	defer cancel()
+	if err := redispkg.GetClient().Eval(writeCtx, script, keys, args...).Err(); err != nil {
+		zlog.Warn(writeCtx, "更新热榜互动分数失败，postUuid="+post.Uuid+"，kind="+kind+": "+err.Error())
+	}
 }
 
 // createRanking 合并近期、热门、兴趣和关注候选，生成当前账号的推荐顺序。

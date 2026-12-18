@@ -16,6 +16,12 @@ import (
 type DiscoverRankingDAO interface {
 	// 使用数据库唯一约束消除并发或重试产生的重复点击。
 	SaveClick(ctx context.Context, click *models.DiscoverClick) (bool, error)
+	// 查询该用户在当前点击之前最近一次主动点击。
+	FindPreviousHotClick(ctx context.Context, click *models.DiscoverClick) (DiscoverHotActivity, error)
+	// 查询该用户对帖子的最近一次有效评论。
+	FindLatestHotComment(ctx context.Context, userID string, postID int64) (DiscoverHotActivity, error)
+	// 查询该用户对帖子的最近一次有效收藏，跨收藏夹只独立计一次。
+	FindLatestHotCollection(ctx context.Context, userID, postUUID string) (DiscoverHotActivity, error)
 	// 写入或删除同一用户的目标记录，重复设置不改变结果。
 	SetFeedback(ctx context.Context, feedback *models.DiscoverFeedback, active bool) error
 	// 依赖数据库过滤负反馈，Redis不可用时仍保留用户选择。
@@ -52,10 +58,42 @@ type InterestHistory struct {
 	Weight float64
 }
 
+// DiscoverHotActivity 保存热度贡献对应的原始互动记录和发生时间。
+type DiscoverHotActivity struct {
+	ID        int64
+	CreatedAt time.Time
+}
+
 // SaveClick 使用数据库唯一约束消除并发或重试产生的重复点击。
 func (d *DiscoverRankingDAOImpl) SaveClick(ctx context.Context, click *models.DiscoverClick) (bool, error) {
 	result := d.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(click)
 	return result.RowsAffected == 1, result.Error
+}
+
+// FindPreviousHotClick 查询新点击之前最近一次主动点击。
+func (d *DiscoverRankingDAOImpl) FindPreviousHotClick(ctx context.Context, click *models.DiscoverClick) (DiscoverHotActivity, error) {
+	query := d.db.WithContext(ctx).Model(&models.DiscoverClick{}).
+		Where("user_id = ? AND post_uuid = ? AND click_day < ?", click.UserId, click.PostUuid, click.ClickDay)
+	return findLatestDiscoverHotActivity(query)
+}
+
+// FindLatestHotComment 查询该用户在帖子的最近一条未删除评论。
+func (d *DiscoverRankingDAOImpl) FindLatestHotComment(ctx context.Context, userID string, postID int64) (DiscoverHotActivity, error) {
+	query := d.db.WithContext(ctx).Model(&models.DiscoverComment{}).Where("user_id = ? AND post_id = ?", userID, postID)
+	return findLatestDiscoverHotActivity(query)
+}
+
+// FindLatestHotCollection 查询该用户跨收藏夹的最近一条收藏记录。
+func (d *DiscoverRankingDAOImpl) FindLatestHotCollection(ctx context.Context, userID, postUUID string) (DiscoverHotActivity, error) {
+	query := d.db.WithContext(ctx).Model(&models.DiscoverCollection{}).Where("user_id = ? AND target_uuid = ?", userID, postUUID)
+	return findLatestDiscoverHotActivity(query)
+}
+
+// findLatestDiscoverHotActivity 读取最后一笔贡献的原始时间，没有记录时返回零值。
+func findLatestDiscoverHotActivity(query *gorm.DB) (DiscoverHotActivity, error) {
+	var activity DiscoverHotActivity
+	err := query.Select("id", "created_at").Order("created_at DESC, id DESC").Limit(1).Find(&activity).Error
+	return activity, err
 }
 
 // SetFeedback 写入或删除同一用户的目标记录，重复设置不改变结果。
