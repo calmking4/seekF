@@ -185,7 +185,7 @@ func MultipartComplete(ctx context.Context, objectKey, uploadId string, parts []
 			Parts: uploadParts,
 		},
 	}
-	if strings.HasPrefix(objectKey, "discover/") {
+	if strings.HasPrefix(objectKey, "discover/") || IsCategoryObjectKey(objectKey, KnowledgeDoc) {
 		request.Acl = oss.ObjectACLPrivate
 	}
 	_, err = client.CompleteMultipartUpload(ctx, request)

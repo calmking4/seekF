@@ -16,6 +16,7 @@ import (
 	userdao "seekF-backend/internal/dao/user_dao"
 	userreq "seekF-backend/internal/dto/user/user_req"
 	"seekF-backend/internal/models"
+	"seekF-backend/internal/pkg/constants"
 	"seekF-backend/internal/pkg/db"
 	"seekF-backend/internal/pkg/upload/oss"
 	"seekF-backend/internal/pkg/zlog"
@@ -55,6 +56,23 @@ func NewFileService() FileService { return &FileServiceImpl{} }
 
 // UploadFile 验证发现页图片内容和大小并登记资源所有者。
 func (s *FileServiceImpl) UploadFile(ctx context.Context, userId string, file *multipart.FileHeader, fileType oss.FileCategory) (*oss.UploadResult, error) {
+	if fileType == oss.KnowledgeDoc {
+		if file == nil || file.Size <= 0 || file.Size > constants.KnowledgeMaxFileBytes || knowledgeFileType(file.Filename) == "" {
+			return nil, fmt.Errorf("%w: 知识文档格式不支持或大小超过50 MB", ErrInvalidUpload)
+		}
+		result, err := oss.UploadMultipartFile(ctx, file, fileType)
+		if err != nil {
+			return nil, err
+		}
+		asset := &models.FileAsset{UserId: userId, URL: result.URL, ObjectKey: result.ObjectKey, Category: string(fileType), Size: file.Size, Verified: true, State: 1}
+		if err := userdao.NewFileDAO(db.GormDB).CreateAsset(ctx, asset); err != nil {
+			if cleanupErr := oss.DeleteFile(ctx, result.ObjectKey); cleanupErr != nil {
+				zlog.Error(ctx, "清理登记失败的知识文档 OSS 对象失败: "+cleanupErr.Error())
+			}
+			return nil, fmt.Errorf("登记知识文档上传失败: %w", err)
+		}
+		return result, nil
+	}
 	if fileType != oss.DiscoverImage && fileType != oss.DiscoverVideo {
 		return oss.UploadMultipartFile(ctx, file, fileType)
 	}
@@ -114,8 +132,11 @@ func (s *FileServiceImpl) UploadFile(ctx context.Context, userId string, file *m
 // InitMultipartUpload 验证视频参数并登记续传任务归属。
 func (s *FileServiceImpl) InitMultipartUpload(ctx context.Context, userId string, req userreq.InitMultipartUploadRequest) (*oss.MultipartInitResult, error) {
 	category := oss.ParseFileCategory(req.FileType)
-	if !oss.IsVideoCategory(category) {
-		return nil, fmt.Errorf("仅视频支持分片上传")
+	if !oss.IsVideoCategory(category) && category != oss.KnowledgeDoc {
+		return nil, fmt.Errorf("此文件类型不支持分片上传")
+	}
+	if category == oss.KnowledgeDoc && (req.FileSize <= 0 || req.FileSize > constants.KnowledgeMaxFileBytes || knowledgeFileType(req.FileName) == "") {
+		return nil, fmt.Errorf("%w: 知识文档格式不支持或大小超过50 MB", ErrInvalidUpload)
 	}
 	if req.FileSize <= 0 || (category == oss.DiscoverVideo && (req.FileSize > DiscoverVideoMaxBytes || strings.ToLower(path.Ext(req.FileName)) != ".mp4" || req.ContentType != "video/mp4")) {
 		return nil, fmt.Errorf("发现页视频仅支持不超过500MB的MP4")
@@ -284,6 +305,9 @@ func (s *FileServiceImpl) DeleteFile(ctx context.Context, userId, objectKey, fil
 	}
 	if strings.HasPrefix(objectKey, "discover/") {
 		return deleteDiscoverAsset(ctx, userId, fileURL, false)
+	}
+	if oss.IsCategoryObjectKey(objectKey, oss.KnowledgeDoc) {
+		return fmt.Errorf("知识文档请通过知识库删除")
 	}
 	if objectKey == "" || path.Clean(objectKey) != objectKey || strings.Contains(objectKey, "\\") {
 		return fmt.Errorf("资源对象标识无效")

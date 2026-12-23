@@ -78,7 +78,7 @@ function fillPartSizes(parts, fileSize, partSize) {
  * @param {{paused: boolean}} [callbacks.pauseSignal] - 暂停信号对象，设置 paused=true 暂停上传
  * @returns {Promise<{url: string, objectKey: string}>}
  */
-export async function uploadVideoResumable(file, fileType, callbacks = {}) {
+export async function uploadFileResumable(file, fileType, callbacks = {}) {
   const { onProgress, onStatus, signal, pauseSignal } = callbacks
   const userId = uploadUserId()
   const config = useRuntimeConfig()
@@ -86,6 +86,7 @@ export async function uploadVideoResumable(file, fileType, callbacks = {}) {
 
   const fingerprint = getFileFingerprint(file)
   let state = loadUploadState(fingerprint, userId)
+  if (state?.fileType !== fileType) state = null
   let partSize = CHUNK_SIZE
 
   const notifyProgress = (parts) => {
@@ -147,7 +148,7 @@ export async function uploadVideoResumable(file, fileType, callbacks = {}) {
         file_name: file.name,
         file_type: fileType,
         file_size: file.size,
-        content_type: file.type || 'video/mp4',
+        content_type: file.type || (fileType === 'knowledge_doc' ? 'application/octet-stream' : 'video/mp4'),
       },
       signal,
     })
@@ -262,6 +263,8 @@ export async function uploadVideoResumable(file, fileType, callbacks = {}) {
 /**
  * 取消并清理上传任务
  */
+export const uploadVideoResumable = uploadFileResumable
+
 export async function abortVideoUpload(fingerprint) {
   const state = loadUploadState(fingerprint)
   clearUploadState(fingerprint)

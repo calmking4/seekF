@@ -2,6 +2,22 @@ package constants
 
 import "time"
 
+// 知识库导入任务状态。
+const (
+	KnowledgePending  = "pending"
+	KnowledgeParsing  = "parsing"
+	KnowledgeIndexing = "indexing"
+	KnowledgeReady    = "ready"
+	KnowledgeFailed   = "failed"
+	KnowledgeDeleting = "deleting"
+)
+
+// 知识库导入限制。
+const (
+	KnowledgeMaxFileBytes = 50_000_000 // 原文件大小上限，字节
+	KnowledgeOCRMaxPages  = 100        // OCR 单份 PDF 页数上限
+)
+
 // AI聊天上传图片的数量和单文件大小限制。
 const (
 	AIChatImageLimit    = 5

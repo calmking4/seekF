@@ -1,6 +1,7 @@
 package user
 
 import (
+	"mime"
 	"net/http"
 	userreq "seekF-backend/internal/dto/user/user_req"
 	userresp "seekF-backend/internal/dto/user/user_resp"
@@ -45,9 +46,10 @@ func (c *KnowledgeController) AddDocument(ctx *gin.Context) {
 		return
 	}
 
-	resp.Success(ctx, "添加成功", userresp.AddKnowledgeRespond{
+	resp.Success(ctx, "已提交导入", userresp.AddKnowledgeRespond{
 		Uuid:     docInfo.Uuid,
 		ChunkCnt: docInfo.ChunkCnt,
+		Status:   docInfo.Status,
 	})
 }
 
@@ -68,17 +70,47 @@ func (c *KnowledgeController) ListDocuments(ctx *gin.Context) {
 	var items []userresp.KnowledgeDocItem
 	for _, doc := range list {
 		items = append(items, userresp.KnowledgeDocItem{
-			Uuid:      doc.Uuid,
-			FileName:  doc.FileName,
-			FileUrl:   doc.FileUrl,
-			FileType:  doc.FileType,
-			ChunkCnt:  doc.ChunkCnt,
-			CreatedAt: doc.CreatedAt,
+			Uuid:        doc.Uuid,
+			FileName:    doc.FileName,
+			FileUrl:     doc.FileUrl,
+			FileType:    doc.FileType,
+			ChunkCnt:    doc.ChunkCnt,
+			CreatedAt:   doc.CreatedAt,
+			Status:      doc.Status,
+			ImportError: doc.ImportError,
 		})
 	}
 
 	resp.Success(ctx, "获取成功", userresp.ListKnowledgeRespond{
 		List: items,
+	})
+}
+
+// RetryDocument 重新排队失败的导入任务。
+func (c *KnowledgeController) RetryDocument(ctx *gin.Context) {
+	var req userreq.RemoveKnowledgeRequest
+	if err := ctx.ShouldBind(&req); err != nil || req.Uuid == "" {
+		resp.Error(ctx, "文档参数错误", http.StatusBadRequest)
+		return
+	}
+	if err := c.knowledgeService.RetryDocument(ctx.Request.Context(), ctx.GetString("Uuid"), req.Uuid); err != nil {
+		resp.Error(ctx, err.Error(), http.StatusBadRequest)
+		return
+	}
+	resp.Success(ctx, "已重新提交导入", nil)
+}
+
+// DownloadDocument 下载当前用户拥有的知识文档原件。
+func (c *KnowledgeController) DownloadDocument(ctx *gin.Context) {
+	stream, filename, err := c.knowledgeService.OpenDocument(ctx.Request.Context(), ctx.GetString("Uuid"), ctx.Query("uuid"))
+	if err != nil {
+		resp.Error(ctx, "获取知识文档原文件失败", http.StatusNotFound)
+		return
+	}
+	defer stream.Body.Close()
+	ctx.DataFromReader(http.StatusOK, stream.Length, "application/octet-stream", stream.Body, map[string]string{
+		"Content-Disposition": mime.FormatMediaType("attachment", map[string]string{"filename": filename}),
+		"Cache-Control":       "private, no-store",
 	})
 }
 

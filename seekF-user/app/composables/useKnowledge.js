@@ -1,6 +1,4 @@
 export const useKnowledge = () => {
-    const config = useRuntimeConfig()
-
     const addDocument = async (fileName, fileUrl, fileType) => {
         try {
             const res = await useApi$('/user/knowledge/add', {
@@ -29,10 +27,10 @@ export const useKnowledge = () => {
             if (res?.code === 200) {
                 return res.data.list || []
             }
-            return []
+            return null
         } catch (error) {
             console.error('获取知识文档列表失败:', error)
-            return []
+            return null
         }
     }
 
@@ -48,6 +46,15 @@ export const useKnowledge = () => {
             return false
         } catch (error) {
             console.error('删除知识文档失败:', error)
+            return false
+        }
+    }
+
+    const retryDocument = async (uuid) => {
+        try {
+            const res = await useApi$('/user/knowledge/retry', { method: 'POST', body: { uuid } })
+            return res?.code === 200
+        } catch {
             return false
         }
     }
@@ -74,6 +81,7 @@ export const useKnowledge = () => {
         addDocument,
         getDocumentList,
         removeDocument,
+        retryDocument,
         getDocumentContent,
         getDocumentPreview
     }

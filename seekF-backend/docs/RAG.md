@@ -11,16 +11,36 @@
 ```mermaid
 %%{init: {"themeVariables":{"fontSize":"13px"},"flowchart":{"nodeSpacing":24,"rankSpacing":26,"padding":8}}}%%
 flowchart TD
-    Download["根据文件地址下载正文"] --> Clean["清理 Markdown 文档的格式标记"]
-    Clean --> Split["文本分块"]
+    Upload["上传原文件到 OSS"] --> Pending["MySQL 保存文档和待处理状态"]
+    Pending --> Claim["后台领取文档并读取原文件"]
+    Claim --> Preflight{"PDF 预检发现扫描页"}
+    Preflight -->|是| OCR["在线 GLM-OCR 解析整份 PDF"]
+    Preflight -->|否或其他格式| Lite["智谱 Lite 异步解析<br/>保存 task_id 并查询结果"]
+    OCR --> Parsed["MySQL 保存解析正文 parsed_text"]
+    Lite --> Parsed
+    Parsed --> Split["文本分块"]
     Split --> Collection["确保用户的 Qdrant 集合存在"]
-    Collection --> Text["MySQL 保存分块正文"]
-    Text --> Analyze["ES 使用 ik_max_word 对分块分词"]
+    Collection --> Analyze["ES 使用 ik_max_word 对分块分词"]
     Analyze --> Embed["GLM 对原始分块生成 dense 向量"]
     Analyze -->|词项文本| Write["Qdrant 批量写入分块点<br/>用内置 BM25 生成 sparse 向量"]
     Embed -->|dense 向量| Write
-    Write -->|写入完成| Metadata["MySQL 保存文档元数据"]
+    Write -->|写入完成| Metadata["MySQL 同事务保存分块并标记可检索"]
 ```
+
+知识库支持 `.pdf`、`.docx`、`.doc`、`.pptx`、`.ppt`、`.txt`、`.md`、`.xlsx`、`.xls`、`.csv`。原文件大小上限为 50 MB（50,000,000 字节）。上传完成后，后端核对 OSS 对象归属、扩展名和登记大小，将文档登记为 `pending`。后台使用 MySQL 中的状态和租约领取任务，读取原文件后校验实际大小及文件头或包结构。
+
+文档默认使用智谱文件解析 Lite，提交时传入 `tool_type=lite`，通过返回的 `task_id` 查询解析结果。PDF 会用 `gopdf` 预检页面。任一页的图片覆盖率达到 50%，且该页没有可提取文字或仅有页码等边缘文字时，整份 PDF 交给在线 GLM-OCR。该路线最多处理 100 页，超限时提示拆分。Lite 和 GLM-OCR 都使用后端配置的 `GLM_API_KEY`。
+
+| 状态 | 含义 |
+| --- | --- |
+| `pending` | 原文件已上传，等待后台领取 |
+| `parsing` | 后台读取原文件并提取正文 |
+| `indexing` | 解析正文已保存，正在写入分块与向量 |
+| `ready` | 分块与向量已写入，可预览和检索 |
+| `failed` | 处理失败，列表显示原因并支持重试 |
+| `deleting` | 文档已从列表和检索隐藏，等待后台清理 |
+
+知识库页面在存在待处理、解析中或索引中的文档时，每 3 秒调用 `POST /user/knowledge/list` 获取状态。列表中的「下载」通过 `GET /user/knowledge/download` 获取 OSS 原件。
 
 ### 提问与生成
 
@@ -45,6 +65,7 @@ flowchart TD
 | 模块 | 职责 | 代码 |
 | --- | --- | --- |
 | KnowledgeService | 下载、入库、删除、回查正文 | [knowledge_service.go](../internal/services/user_service/knowledge_service.go) |
+| 文档解析 | PDF 预检、智谱 Lite 任务查询和 GLM-OCR | [document_parser.go](../internal/pkg/ai/rag/document_parser.go) |
 | RAG | 组合分块、GLM Embedding 和混合检索 | [init.go](../internal/pkg/ai/rag/init.go) |
 | TextSplitter | 文档分块 | [splitter.go](../internal/pkg/ai/rag/splitter.go) |
 | PrepareBM25Text | 调用ES的IK分词，文档与问题使用相同分析器 | [sparse.go](../internal/pkg/ai/rag/sparse.go) |
@@ -62,7 +83,7 @@ flowchart TD
 
 默认每块最多500个Unicode字符，相邻块保留最多50个尾部字符作为上下文重叠；中文、英文字符和emoji均按Unicode字符计数。
 
-Service根据文件类型，对Markdown调用rag.NormalizeMarkdown进行预处理；该函数与分块器位于splitter.go，保留标题文字与段落空行，清理代码围栏和分隔线。TXT正文直接进入SplitText。分块器统一换行符，按空行组织段落，段内普通换行合并为空格。接近块长上限时，优先在窗口后半段选择段落边界，其次选择中文或英文句末；超长句子或无句末标点的段落按字符上限切分。
+后台将解析结果去除首尾空白后保存为 `parsed_text`，并交给 `SplitText`。分块器统一换行符，按空行组织段落，段内普通换行合并为空格。接近块长上限时，优先在窗口后半段选择段落边界，其次选择中文或英文句末。超长句子或无句末标点的段落按字符上限切分。历史 Markdown 文档在回源并生成高亮时使用 `NormalizeMarkdown`，以对应其入库时的分块规则。
 
 所有截取均在字符边界进行，空白正文不生成分块。重叠部分在空白清理后可能少于50个字符。块长是字符数限制，Embedding接口仍按所配置模型的输入约束处理正文。
 
@@ -152,7 +173,16 @@ Qdrant 服务端将词项映射为编号，计算考虑词频饱和、长度归�
 
 ### MySQL
 
-knowledge 保存文档元数据，包括 uuid、user_id、file_name、file_url、file_type、chunk_count、created_at 等。
+`knowledge` 保存文档元数据、导入任务状态和完整解析正文。除文档标识、归属、文件名、格式和分块数量外，导入与预览还使用以下字段。
+
+| 字段 | 用途 |
+| --- | --- |
+| `source_key` | OSS 原文件对象键，用于下载、后台读取和删除 |
+| `import_status` | 当前导入或删除阶段，用于任务领取和检索过滤 |
+| `import_error` | 导入失败时显示的原因 |
+| `parser_task_id` | 智谱 Lite 异步任务标识，用于继续查询解析结果 |
+| `parsed_text` | 完整的解析正文，用于分块、预览和索引重试 |
+| `lease_until` | 后台任务租约的截止时间 |
 
 knowledge_chunk 保存分块正文：
 
@@ -163,7 +193,7 @@ knowledge_chunk 保存分块正文：
 | content | 分块正文 |
 | created_at | 创建时间 |
 
-完整文件由 file_url 指向；Qdrant payload 不保存正文，检索后通过 doc_uuid + chunk_idx 从 MySQL 读取。
+原文件保存在 OSS。完整解析正文从 `knowledge.parsed_text` 读取，检索命中的分块正文则按 `doc_uuid` 和 `chunk_idx` 从 `knowledge_chunk` 读取。Qdrant payload 保存文档和分块标识。
 
 ### Qdrant
 
@@ -194,6 +224,7 @@ pointID := uuid.NewSHA1(uuid.NameSpaceURL, []byte(name)).String()
 
 ~~~text
 KnowledgeService.Search
+→ MySQL 查询当前用户可检索的文档标识
 → RAG.HybridSearch
 → GLM EmbedTexts + ES IK分词
 → QdrantUtil.HybridSearch
@@ -210,7 +241,7 @@ Query: qdrant.NewQueryFusion(qdrant.Fusion_RRF),
 
 RRF 按各路名次累计贡献，可用 Σ 1/(k + rank) 理解，具体排名起点及参数取服务端实现。项目没有自己实现融合算法。RRF 的平滑参数 k、BM25 的词频参数 k、返回数量 TopK 是不同概念。
 
-AI 对话的两路检索各取最多 10 个分块，融合后返回最多 10 个候选。融合分数反映分块在两路检索中的排名贡献。
+AI 对话的两路检索都限定为当前用户状态为 `ready` 的文档，各取最多 10 个分块，融合后返回最多 10 个候选。融合分数反映分块在两路检索中的排名贡献。
 
 ### 查询改写与候选精排
 
@@ -226,14 +257,12 @@ AI 对话的两路检索各取最多 10 个分块，融合后返回最多 10 个
 
 聊天回答的「参考文档」仅收录本轮送入模型且 Rerank 相关性分数严格大于 `0.6` 的分块，按文件归并。每份文档展示文件名和最靠前的命中摘录。点击条目可预览当前账号仍有权限访问的文档，并展开命中详情查看各分块的序号、摘录和置信度。界面将 Rerank 相关性分数显示为保留两位小数的百分比。没有符合条件的分块时，回答省略这个入口。引用随回答保存，历史会话展示当时保存的引用。
 
-参考文档预览按入库时的规则整理正文，并将与已保存分块一致的命中区间高亮。相邻分块共用的文字只展示一次。无法核对任何命中位置时，预览显示原始内容。知识库列表中的普通预览直接读取原始内容。
+普通预览和引用预览都通过 `POST /user/knowledge/content` 读取正文。后端验证文档归属及 `ready` 状态后，优先读取 `knowledge.parsed_text`。历史文档的 `parsed_text` 为 NULL 时，从 OSS 读取原文件正文。普通预览直接返回该正文。引用预览按传入的分块序号读取 `knowledge_chunk.content`，将与入库分块一致的正文区间高亮。相邻命中分块共用的文字只展示一次，无法核对命中位置时显示不带高亮的正文。
 
 模型回答事件写入 Redis Stream，SSE 订阅端读取并发送给浏览器，支持断线回放。Redis Stream 保存的是回答事件，不是 Qdrant 索引。
 
-上传和删除按以下顺序访问 MySQL 与 Qdrant：
-
-- 上传先保存分块，再写向量，最后保存文档元数据。向量写入失败时尝试删除已保存的分块，并向调用方返回错误。
-- 删除先校验归属，再删除向量、分块及文档记录；向量或分块删除失败时会记录日志并继续后续步骤。
+- 导入失败时，后台将任务标记为 `failed`。重试优先复用已保存的解析正文。正文尚未保存且已有有效 Lite 任务 ID 时，继续查询该任务。
+- 删除时先校验归属并设为 `deleting`。后台清理对应向量、新导入文档的 OSS 原件，以及 MySQL 分块和文档记录。清理失败时，任务在租约到期后可再次领取。
 - 查询跳过无法在 MySQL 找到正文的命中并记录日志。
 
 ## 7. 稀疏索引配置
@@ -246,6 +275,10 @@ MigrateKnowledgeBM25 接收分块标识与预处理文本，先核对集合点�
 
 | 现象 | 检查方向 |
 | --- | --- |
+| 文档显示解析中 | 检查后台导入日志、OSS 原件读取权限、智谱配置及 Lite 任务状态 |
+| 扫描 PDF 导入失败 | 查看失败原因，检查 PDF 是否超过 50 MB 或 100 页，以及智谱能否读取 OSS 签名地址 |
+| 文档显示导入失败 | 查看列表中的失败原因，检查智谱解析、ES 分词、GLM Embedding 或 Qdrant 写入后重试 |
+| 能预览正文但引用未高亮 | 检查文档归属、引用分块序号以及正文按入库规则分块后的文本是否与已保存分块一致 |
 | 稀疏向量查询报错 | 检查 sparse 字段、IDF配置及Qdrant的BM25推理参数 |
 | ES分词失败 | 检查ES连接、IK插件、ik_max_word分析器、权限及5秒超时 |
 | 中文关键词命中差 | 对比两端IK分析器、词典版本与返回词项 |

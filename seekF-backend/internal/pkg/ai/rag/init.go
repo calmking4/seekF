@@ -68,7 +68,7 @@ func (r *RAG) EnsureCollection(ctx context.Context, collectionName string) error
 }
 
 // HybridSearch 混合检索，结合 Dense 和 Sparse 向量
-func (r *RAG) HybridSearch(ctx context.Context, collectionName string, query string, topK int) ([]db.VectorSearchResult, error) {
+func (r *RAG) HybridSearch(ctx context.Context, collectionName string, query string, topK int, docUUIDs []string) ([]db.VectorSearchResult, error) {
 	if db.GetQdrant() == nil {
 		return nil, fmt.Errorf("Qdrant客户端未初始化")
 	}
@@ -90,7 +90,7 @@ func (r *RAG) HybridSearch(ctx context.Context, collectionName string, query str
 		zlog.Warn(ctx, "知识库分词失败，降级为语义检索，集合="+collectionName+": "+err.Error())
 		text = ""
 	}
-	return db.GetQdrant().HybridSearch(ctx, collectionName, denseVectors[0], text, topK)
+	return db.GetQdrant().HybridSearch(ctx, collectionName, denseVectors[0], text, topK, docUUIDs)
 }
 
 // UpsertChunks 生成GLM语义向量，并将预处理文本交给Qdrant计算BM25向量。

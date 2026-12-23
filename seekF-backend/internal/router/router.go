@@ -155,6 +155,8 @@ func SetupRouter(
 			protectedGroup.POST("/knowledge/add", middlewares.AIRequest(true), knowledgeController.AddDocument)
 			protectedGroup.POST("/knowledge/list", knowledgeController.ListDocuments)
 			protectedGroup.POST("/knowledge/remove", knowledgeController.RemoveDocument)
+			protectedGroup.POST("/knowledge/retry", middlewares.AIRequest(true), knowledgeController.RetryDocument)
+			protectedGroup.GET("/knowledge/download", knowledgeController.DownloadDocument)
 			protectedGroup.POST("/knowledge/content", knowledgeController.GetDocumentContent)
 			// Discover
 			protectedGroup.POST("/discover/create", discoverController.CreatePost)

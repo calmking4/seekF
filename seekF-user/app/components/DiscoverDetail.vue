@@ -383,7 +383,9 @@ const updateMediaWidth = () => {
   const parent = dialogRef.value.parentElement
   const style = window.getComputedStyle(parent)
   const availableWidth = parent.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0) - contentContainerRef.value.offsetWidth
-  lockedWidthPx.value = discoverMediaWidth(firstMediaSize.value, dialogRef.value.clientHeight, availableWidth)
+  // 使用未受入场缩放影响的小数高度，避免 clientHeight 取整后让首图底部露出底色。
+  const mediaHeight = parseFloat(window.getComputedStyle(dialogRef.value).height)
+  lockedWidthPx.value = discoverMediaWidth(firstMediaSize.value, mediaHeight, availableWidth)
 }
 
 const scheduleMediaWidth = () => {

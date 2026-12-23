@@ -185,7 +185,7 @@ func UploadReaderAtKey(ctx context.Context, r io.Reader, objectKey string, categ
 		ctx = context.Background()
 	}
 	request := &oss.PutObjectRequest{Bucket: oss.Ptr(ossBucketName), Key: oss.Ptr(objectKey), Body: r, ForbidOverwrite: oss.Ptr("true")}
-	if category == DiscoverImage || category == DiscoverVideo {
+	if category == DiscoverImage || category == DiscoverVideo || category == KnowledgeDoc {
 		request.Acl = oss.ObjectACLPrivate
 	}
 	if category == DiscoverImage {

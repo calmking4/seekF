@@ -19,7 +19,7 @@
                 <div class="text-center">
                     <Icon name="uil:folder" class="text-6xl mb-4" />
                     <p>暂无知识文档</p>
-                    <p class="text-sm mt-2">上传 .txt 或 .md 文件构建知识库</p>
+                    <p class="text-sm mt-2">上传知识文档构建知识库</p>
                 </div>
             </div>
 
@@ -29,10 +29,24 @@
                     <el-table-column prop="file_type" label="类型" width="80" />
                     <el-table-column prop="chunk_count" label="向量块" width="80" />
                     <el-table-column prop="created_at" label="上传时间" width="180" />
-                    <el-table-column label="操作" width="140">
+                    <el-table-column label="状态" min-width="110">
                         <template #default="{ row }">
-                            <el-button type="primary" size="small" text @click="handlePreview(row)">
+                            <span :class="importStatusStyles[row.status]?.color ?? 'text-slate-600'">
+                                {{ importStatusStyles[row.status]?.label ?? '未知状态' }}
+                            </span>
+                            <p v-if="row.import_error" class="text-xs text-red-600">{{ row.import_error }}</p>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="190">
+                        <template #default="{ row }">
+                            <el-button v-if="row.status === 'ready'" type="primary" size="small" text @click="handlePreview(row)">
                                 预览
+                            </el-button>
+                            <el-button v-if="row.status === 'failed'" type="primary" size="small" text @click="handleRetry(row)">
+                                重试
+                            </el-button>
+                            <el-button tag="a" :href="downloadUrl(row)" type="primary" size="small" text>
+                                下载
                             </el-button>
                             <el-button type="danger" size="small" text @click="handleDelete(row)">
                                 删除
@@ -49,13 +63,13 @@
                     ref="fileInput"
                     type="file"
                     class="hidden"
-                    accept=".txt,.md"
+                    :accept="supportedFormats.map(format => '.' + format).join(',')"
                     @change="handleFileChange"
                 />
                 <div v-if="!selectedFile" class="upload-placeholder">
                     <Icon name="uil:upload-alt" class="text-4xl text-gray-400 mb-2" />
                     <p class="text-gray-600">点击或拖拽文件到此处上传</p>
-                    <p class="text-sm text-gray-400 mt-1">支持 .txt 和 .md 格式</p>
+                    <p class="text-sm text-gray-400 mt-1">支持 {{ supportedFormats.join('、') }}，单文件不超过 50 MB</p>
                 </div>
                 <div v-else class="file-info">
                     <Icon name="uil:file" class="text-4xl text-blue-500" />
@@ -85,6 +99,8 @@
 </template>
 
 <script setup>
+import { CHUNK_SIZE, uploadFileResumable } from '~/composables/useResumableUpload'
+
 const goBack = usePageBack('/aichat')
 // 页面级 SEO
 useSeoMeta({
@@ -93,26 +109,37 @@ useSeoMeta({
 })
 
 const knowledge = useKnowledge()
+const apiBase = (useRuntimeConfig().public.apiBase || 'http://localhost:8080').replace(/\/$/, '')
+const supportedFormats = ['pdf', 'docx', 'doc', 'pptx', 'ppt', 'txt', 'md', 'xlsx', 'xls', 'csv']
+const importStatusStyles = {
+    pending: { label: '等待处理', color: 'text-slate-600' },
+    parsing: { label: '解析中', color: 'text-blue-700' },
+    indexing: { label: '索引中', color: 'text-violet-700' },
+    ready: { label: '可检索', color: 'text-emerald-700' },
+    failed: { label: '导入失败', color: 'text-red-700' },
+    deleting: { label: '删除中', color: 'text-amber-700' }
+}
+const downloadUrl = (row) => `${apiBase}/user/knowledge/download?uuid=${encodeURIComponent(row.uuid)}`
+let refreshTimer
+let refreshing = false
 
 const docList = ref([])
 const uploadDialogVisible = ref(false)
 const selectedFile = ref(null)
 const uploading = ref(false)
-const uploadRef = ref()
 const fileInput = ref()
 const previewDialogVisible = ref(false)
 const previewContent = ref('')
 
 const loadDocList = async () => {
-    const list = await knowledge.getDocumentList()
-    docList.value = list.map(item => ({
-        file_name: item.file_name,
-        file_url: item.file_url,
-        file_type: item.file_type,
-        chunk_count: item.chunk_count,
-        created_at: item.created_at,
-        uuid: item.uuid
-    }))
+    if (refreshing) return
+    refreshing = true
+    try {
+        const list = await knowledge.getDocumentList()
+        if (list) docList.value = list.map(item => ({ ...item, status: item.status || 'ready' }))
+    } finally {
+        refreshing = false
+    }
 }
 
 const showUploadDialog = () => {
@@ -160,48 +187,47 @@ const handleUpload = async () => {
     const fileName = file.name
     const fileType = fileName.split('.').pop().toLowerCase()
 
-    if (!['txt', 'md'].includes(fileType)) {
-        ElMessage.warning('仅支持 .txt 和 .md 文件')
+    if (!supportedFormats.includes(fileType) || file.size <= 0 || file.size > 50_000_000) {
+        ElMessage.warning('请选择受支持且不超过 50 MB 的非空文档')
         return
     }
 
     uploading.value = true
 
     try {
-        const formData = new FormData()
-        formData.append('file', file)
-        formData.append('fileType', 'knowledge_doc')
-
-        const config = useRuntimeConfig()
-        const apiBase = config.public.apiBase ? config.public.apiBase.replace(/\/$/, '') : 'http://localhost:8080'
-
-        const res = await fetch(`${apiBase}/user/file/upload`, {
-            method: 'POST',
-            body: formData,
-            credentials: 'include'
-        })
-
-        const data = await res.json()
-
-        if (data.code === 200) {
-            const fileUrl = data.data.url
-
-            const result = await knowledge.addDocument(fileName, fileUrl, fileType)
-            if (result) {
-                ElMessage.success('上传成功')
-                uploadDialogVisible.value = false
-                await loadDocList()
-            } else {
-                ElMessage.error('添加知识文档失败')
-            }
+        let fileUrl
+        if (file.size > CHUNK_SIZE) {
+            const upload = await uploadFileResumable(file, 'knowledge_doc')
+            fileUrl = upload.url
         } else {
-            ElMessage.error('文件上传失败')
+            const formData = new FormData()
+            formData.append('file', file)
+            formData.append('fileType', 'knowledge_doc')
+            const response = await fetch(`${apiBase}/user/file/upload`, {
+                method: 'POST', body: formData, credentials: 'include'
+            })
+            const data = await response.json()
+            if (data.code !== 200) throw new Error(data.message || '文件上传失败')
+            fileUrl = data.data.url
         }
+        const result = await knowledge.addDocument(fileName, fileUrl, fileType)
+        if (!result) throw new Error('添加知识文档失败')
+        ElMessage.success('已提交导入')
+        uploadDialogVisible.value = false
+        await loadDocList()
     } catch (error) {
-        console.error('上传失败:', error)
-        ElMessage.error('上传失败')
+        ElMessage.error(error.message || '上传失败')
     } finally {
         uploading.value = false
+    }
+}
+
+const handleRetry = async (row) => {
+    if (await knowledge.retryDocument(row.uuid)) {
+        ElMessage.success('已重新提交导入')
+        await loadDocList()
+    } else {
+        ElMessage.error('重新提交导入失败')
     }
 }
 
@@ -226,8 +252,14 @@ const handleDelete = async (row) => {
 }
 
 onMounted(async () => {
+    refreshTimer = setInterval(() => {
+        if (docList.value.some(doc => ['pending', 'parsing', 'indexing'].includes(doc.status))) {
+            void loadDocList()
+        }
+    }, 3000)
     await loadDocList()
 })
+onBeforeUnmount(() => clearInterval(refreshTimer))
 </script>
 
 <style scoped>

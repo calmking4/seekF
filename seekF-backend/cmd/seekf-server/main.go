@@ -82,6 +82,9 @@ func main() {
 	// 使用 Wire 生成的注入器初始化 DAO/Service/Controller/Router
 	app := initApp(db.GormDB)
 
+	// 启动知识文档解析与索引后台任务。
+	userservice.StartKnowledgeImports(shutdownCtx)
+
 	// 初始化其他业务Kafka与直接推送的WebSocket服务器
 	kafka.KafkaServiceInstance.Init()
 	websocket.ChatServer = websocket.NewServer(

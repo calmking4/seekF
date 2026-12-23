@@ -208,9 +208,11 @@ func (q *QdrantUtil) UpsertChunks(ctx context.Context, collectionName string, de
 	if len(points) == 0 {
 		return nil
 	}
-	_, err := q.client.Upsert(ctx, &qdrant.UpsertPoints{CollectionName: collectionName, Wait: qdrant.PtrOf(true), Points: points})
-	if err != nil {
-		return fmt.Errorf("写入知识库向量失败: %w", err)
+	for start := 0; start < len(points); start += constants.KnowledgeBM25BatchSize {
+		end := min(start+constants.KnowledgeBM25BatchSize, len(points))
+		if _, err := q.client.Upsert(ctx, &qdrant.UpsertPoints{CollectionName: collectionName, Wait: qdrant.PtrOf(true), Points: points[start:end]}); err != nil {
+			return fmt.Errorf("写入知识库向量失败: %w", err)
+		}
 	}
 	zlog.Info(ctx, fmt.Sprintf("已插入%d个分块到集合%s（GLM语义向量及BM25向量）", len(points), collectionName))
 	return nil
@@ -303,20 +305,21 @@ func (q *QdrantUtil) DeleteByDocUUID(ctx context.Context, collectionName string,
 }
 
 // HybridSearch 由Qdrant融合GLM语义检索和BM25关键词检索。
-func (q *QdrantUtil) HybridSearch(ctx context.Context, collectionName string, denseVector []float32, text string, topK int) ([]VectorSearchResult, error) {
+func (q *QdrantUtil) HybridSearch(ctx context.Context, collectionName string, denseVector []float32, text string, topK int, docUUIDs []string) ([]VectorSearchResult, error) {
 	if topK <= 0 {
 		return nil, fmt.Errorf("检索数量必须大于零")
 	}
 	limit := uint64(topK)
 	dense := constants.KnowledgeDenseVector
 	sparse := constants.KnowledgeBM25Vector
+	filter := &qdrant.Filter{Must: []*qdrant.Condition{qdrant.NewMatchKeywords("doc_uuid", docUUIDs...)}}
 	prefetch := []*qdrant.PrefetchQuery{{
-		Query: qdrant.NewQuery(denseVector...), Using: &dense, Limit: &limit,
+		Query: qdrant.NewQuery(denseVector...), Using: &dense, Limit: &limit, Filter: filter,
 	}}
 	// ES分词失败或没有有效词项时，仅以语义候选参与排名。
 	if text != "" {
 		prefetch = append(prefetch, &qdrant.PrefetchQuery{
-			Query: qdrant.NewQueryDocument(newBM25Document(text)), Using: &sparse, Limit: &limit,
+			Query: qdrant.NewQueryDocument(newBM25Document(text)), Using: &sparse, Limit: &limit, Filter: filter,
 		})
 	}
 

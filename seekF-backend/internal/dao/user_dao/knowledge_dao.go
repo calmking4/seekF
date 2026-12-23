@@ -3,10 +3,13 @@ package userdao
 import (
 	"context"
 	"errors"
+	"time"
 
 	"seekF-backend/internal/models"
+	"seekF-backend/internal/pkg/constants"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ==================== KnowledgeDAO ====================
@@ -21,8 +24,18 @@ type KnowledgeDAO interface {
 	FindByUserId(ctx context.Context, userId string) ([]models.Knowledge, error)
 	// 批量查询当前用户拥有的指定文档。
 	FindByUserAndUUIDs(ctx context.Context, userId string, uuids []string) ([]models.Knowledge, error)
+	// 查询当前用户可检索的文档标识。
+	ListReadyUUIDs(ctx context.Context, userID string) ([]string, error)
 	// 根据UUID删除文档
 	Delete(ctx context.Context, uuid string) error
+	// 锁定指定文档。
+	Lock(ctx context.Context, uuid string) (*models.Knowledge, error)
+	// 按上传来源查询导入记录。
+	FindImportBySource(ctx context.Context, userID, sourceKey string) (*models.Knowledge, error)
+	// 锁定首个可处理的任务。
+	LockNextImport(ctx context.Context, now time.Time) (*models.Knowledge, error)
+	// 更新文档导入字段。
+	UpdateImport(ctx context.Context, uuid string, values map[string]any) error
 }
 
 // KnowledgeDAOImpl 使用指定数据库或事务连接访问知识库文档。
@@ -54,15 +67,59 @@ func (d *KnowledgeDAOImpl) FindByUuid(ctx context.Context, uuid string) (*models
 // FindByUserId 根据用户ID查询文档列表
 func (d *KnowledgeDAOImpl) FindByUserId(ctx context.Context, userId string) ([]models.Knowledge, error) {
 	var docs []models.Knowledge
-	result := d.db.WithContext(ctx).Where("user_id = ?", userId).Order("created_at DESC").Find(&docs)
+	result := d.db.WithContext(ctx).Omit("parsed_text").Where("user_id = ? AND import_status <> ?", userId, constants.KnowledgeDeleting).Order("created_at DESC").Find(&docs)
 	return docs, result.Error
 }
 
 // FindByUserAndUUIDs 批量查询当前用户拥有的指定文档。
 func (d *KnowledgeDAOImpl) FindByUserAndUUIDs(ctx context.Context, userId string, uuids []string) ([]models.Knowledge, error) {
 	var docs []models.Knowledge
-	err := d.db.WithContext(ctx).Select("uuid", "file_name").Where("user_id = ? AND uuid IN ?", userId, uuids).Find(&docs).Error
+	err := d.db.WithContext(ctx).Select("uuid", "file_name").Where("user_id = ? AND uuid IN ? AND import_status = ?", userId, uuids, constants.KnowledgeReady).Find(&docs).Error
 	return docs, err
+}
+
+// ListReadyUUIDs 查询可进入 Qdrant 候选的文档。
+func (d *KnowledgeDAOImpl) ListReadyUUIDs(ctx context.Context, userID string) ([]string, error) {
+	var ids []string
+	err := d.db.WithContext(ctx).Model(&models.Knowledge{}).Where("user_id = ? AND import_status = ?", userID, constants.KnowledgeReady).Pluck("uuid", &ids).Error
+	return ids, err
+}
+
+// Lock 锁定指定文档供事务内更新。
+func (d *KnowledgeDAOImpl) Lock(ctx context.Context, uuid string) (*models.Knowledge, error) {
+	var doc models.Knowledge
+	err := d.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("uuid = ?", uuid).Take(&doc).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &doc, err
+}
+
+// FindImportBySource 查询同一来源是否已有导入记录。
+func (d *KnowledgeDAOImpl) FindImportBySource(ctx context.Context, userID, sourceKey string) (*models.Knowledge, error) {
+	var doc models.Knowledge
+	err := d.db.WithContext(ctx).Omit("parsed_text").Where("user_id = ? AND source_key = ?", userID, sourceKey).Take(&doc).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &doc, err
+}
+
+// LockNextImport 跳过其他后台实例正在认领的任务。
+func (d *KnowledgeDAOImpl) LockNextImport(ctx context.Context, now time.Time) (*models.Knowledge, error) {
+	var doc models.Knowledge
+	states := []string{constants.KnowledgePending, constants.KnowledgeParsing, constants.KnowledgeIndexing, constants.KnowledgeDeleting}
+	err := d.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+		Where("import_status IN ? AND (lease_until IS NULL OR lease_until <= ?)", states, now).Order("id").Take(&doc).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &doc, err
+}
+
+// UpdateImport 保存指定的导入状态和结果字段。
+func (d *KnowledgeDAOImpl) UpdateImport(ctx context.Context, uuid string, values map[string]any) error {
+	return d.db.WithContext(ctx).Model(&models.Knowledge{}).Where("uuid = ?", uuid).Updates(values).Error
 }
 
 // Delete 根据UUID删除文档
